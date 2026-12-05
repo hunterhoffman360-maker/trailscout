@@ -632,8 +632,16 @@ $('#sf').addEventListener('submit',async e=>{
  e.preventDefault();
  if(sugs.length)return pick(sugI>=0?sugI:0);
  const q=$('#q').value.trim();if(!q)return;closeSug();busy(true);
- try{const c=map.getCenter();const r=await fetchT(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1&lang=en&lat=${c.lat}&lon=${c.lng}`,{},10000);const j=await r.json();const f=j.features?.[0];if(!f)throw new Error('no match');
-  goTo(f);const s=fmtPlace(f.properties||{});toast(s.sub?`${s.main}, ${s.sub}`:s.main);$('#q').blur();}
+ try{
+  let f=null;
+  try{const c=map.getCenter();const r=await fetchT(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1&lang=en&lat=${c.lat}&lon=${c.lng}`,{},8000);const j=await r.json();f=j.features?.[0]||null;}catch(e){}
+  if(f){goTo(f);const s=fmtPlace(f.properties||{});toast(s.sub?`${s.main}, ${s.sub}`:s.main);$('#q').blur();return;}
+  /* backup: OpenStreetMap's Nominatim, used only for a single search (its policy forbids type-ahead) */
+  const r2=await fetchT(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&limit=1`,{},10000);const j2=await r2.json();const n=j2[0];if(!n)throw new Error('no match');
+  const bb=n.boundingbox.map(Number);
+  if(Math.abs(bb[3]-bb[2])>0.002)map.fitBounds([[bb[0],bb[2]],[bb[1],bb[3]]],{maxZoom:16});else map.setView([+n.lat,+n.lon],16);
+  toast(n.display_name.split(',').slice(0,3).join(','));$('#q').blur();
+ }
  catch(err){toast("Couldn't find that place.",true);}finally{busy(false);}
 });
 function loadExample(){
