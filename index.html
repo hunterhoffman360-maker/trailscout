@@ -29,14 +29,18 @@ button{cursor:pointer}
 <style>
 .top{display:flex;align-items:center;gap:14px;padding:10px max(2vw,14px);background:var(--pineBg);color:#fff;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:8px;font:600 24px/1 "Barlow Condensed",sans-serif;letter-spacing:.2px}
-.top form{display:flex;flex:1 1 260px;max-width:520px;gap:6px}
+.top form{display:flex;flex:1 1 260px;max-width:520px;gap:6px;position:relative}
+.sug{position:absolute;left:0;right:0;top:46px;z-index:2000;list-style:none;margin:0;padding:4px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);max-height:60vh;overflow-y:auto}
+.sug li{padding:8px 10px;border-radius:7px;cursor:pointer;min-height:44px;display:flex;flex-direction:column;justify-content:center}
+.sug li:hover,.sug li[aria-selected=true]{background:var(--chip)}
+.sug b{font-weight:600;font-size:16px}.sug span{font-size:13px;color:var(--muted)}
 .top input{flex:1;height:40px;border-radius:8px;border:0;padding:0 12px;font-size:16px;color:#18201c;background:#fff}
 .top form button{height:40px;padding:0 14px;border:0;border-radius:8px;background:var(--blaze);color:#fff;font-weight:600}
 .busy{font-size:14px;background:rgba(255,255,255,.15);padding:4px 10px;border-radius:99px}
 </style>
 <header class="top">
   <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 22 L9 9 L13 15 L17 7 L24 22Z" fill="#fff" opacity=".9"/><path d="M4 20 C9 17 12 21 22 14" stroke="#e8632b" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>Trailscout</div>
-  <form id="sf" role="search"><input id="q" placeholder="Search for a town or trailhead" aria-label="Search for a place"><button>Go</button></form>
+  <form id="sf" role="search"><input id="q" placeholder="Search for a town or trailhead" aria-label="Search for a place" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sug"><button>Go</button><ul id="sug" class="sug" role="listbox" aria-label="Suggestions" hidden></ul></form>
   <span id="busy" class="busy" hidden>Working…</span>
 </header>
 
@@ -503,10 +507,57 @@ function exportGPX(){
 }
 
 /* ---------- search, example, persistence ---------- */
-$('#sf').addEventListener('submit',async e=>{e.preventDefault();const q=$('#q').value.trim();if(!q)return;busy(true);
- try{const c=map.getCenter();const r=await fetchT(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1&lat=${c.lat}&lon=${c.lng}`,{},10000);const j=await r.json();const f=j.features?.[0];if(!f)throw new Error('no match');
-  const [lon,lat]=f.geometry.coordinates,p=f.properties;map.setView([lat,lon],13);toast([p.name,p.city,p.state].filter(Boolean).join(', '));}
- catch(err){toast("Couldn't find that place.",true);}finally{busy(false);}});
+/* search suggestions as you type (Photon, biased toward the map's current view) */
+const ST={Alabama:'AL',Alaska:'AK',Arizona:'AZ',Arkansas:'AR',California:'CA',Colorado:'CO',Connecticut:'CT',Delaware:'DE','District of Columbia':'DC',Florida:'FL',Georgia:'GA',Hawaii:'HI',Idaho:'ID',Illinois:'IL',Indiana:'IN',Iowa:'IA',Kansas:'KS',Kentucky:'KY',Louisiana:'LA',Maine:'ME',Maryland:'MD',Massachusetts:'MA',Michigan:'MI',Minnesota:'MN',Mississippi:'MS',Missouri:'MO',Montana:'MT',Nebraska:'NE',Nevada:'NV','New Hampshire':'NH','New Jersey':'NJ','New Mexico':'NM','New York':'NY','North Carolina':'NC','North Dakota':'ND',Ohio:'OH',Oklahoma:'OK',Oregon:'OR',Pennsylvania:'PA','Rhode Island':'RI','South Carolina':'SC','South Dakota':'SD',Tennessee:'TN',Texas:'TX',Utah:'UT',Vermont:'VT',Virginia:'VA',Washington:'WA','West Virginia':'WV',Wisconsin:'WI',Wyoming:'WY'};
+let sugs=[],sugI=-1,sugCtl=null,sugT=null;
+function fmtPlace(p){
+ const street=[p.housenumber,p.street].filter(Boolean).join(' ');
+ const main=p.name||street;
+ const st=p.countrycode==='US'&&ST[p.state]?ST[p.state]:p.state;
+ const sub=[p.name&&street?street:'',p.city&&p.city!==main?p.city:'',!p.city&&p.county&&p.county!==main?p.county:'',st&&st!==main?st:'',p.countrycode&&p.countrycode!=='US'?p.country:''].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', ');
+ return {main,sub};
+}
+async function suggest(q){
+ if(sugCtl)sugCtl.abort();const ctl=sugCtl=new AbortController();const c=map.getCenter();
+ try{
+  const r=await fetchT(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=7&lang=en&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}`,{signal:ctl.signal},8000);
+  const j=await r.json();if(ctl!==sugCtl)return;const seen=new Set();
+  sugs=(j.features||[]).map(f=>({f,...fmtPlace(f.properties||{})})).filter(s=>{const k=s.main+'|'+s.sub;if(!s.main||seen.has(k))return false;seen.add(k);return true;}).slice(0,6);
+  sugI=-1;renderSug();
+ }catch(e){}
+}
+function renderSug(){
+ const u=$('#sug'),q=$('#q');
+ if(!sugs.length){u.hidden=true;u.innerHTML='';q.setAttribute('aria-expanded','false');q.removeAttribute('aria-activedescendant');return;}
+ u.innerHTML=sugs.map((s,i)=>`<li role="option" id="sg${i}" data-i="${i}" aria-selected="${i===sugI}"><b>${esc(s.main)}</b>${s.sub?`<span>${esc(s.sub)}</span>`:''}</li>`).join('');
+ u.hidden=false;q.setAttribute('aria-expanded','true');
+ if(sugI>=0){q.setAttribute('aria-activedescendant','sg'+sugI);$('#sg'+sugI).scrollIntoView({block:'nearest'});}else q.removeAttribute('aria-activedescendant');
+}
+function closeSug(){clearTimeout(sugT);if(sugCtl)sugCtl.abort();sugCtl=null;sugs=[];sugI=-1;renderSug();}
+function goTo(f){
+ const [lon,lat]=f.geometry.coordinates,p=f.properties||{},ex=p.extent;
+ if(ex&&ex.length===4&&Math.abs(ex[2]-ex[0])>0.002)map.fitBounds([[ex[3],ex[0]],[ex[1],ex[2]]],{maxZoom:16});
+ else map.setView([lat,lon],p.osm_key==='place'?13:16);
+}
+function pick(i){const s=sugs[i];if(!s)return;$('#q').value=s.sub?`${s.main}, ${s.sub}`:s.main;closeSug();goTo(s.f);$('#q').blur();}
+$('#q').addEventListener('input',e=>{const q=e.target.value.trim();clearTimeout(sugT);if(q.length<2){closeSug();return;}sugT=setTimeout(()=>suggest(q),220);});
+$('#q').addEventListener('keydown',e=>{
+ if(!sugs.length)return;
+ if(e.key==='ArrowDown'){e.preventDefault();sugI=(sugI+1)%sugs.length;renderSug();}
+ else if(e.key==='ArrowUp'){e.preventDefault();sugI=(sugI-1+sugs.length)%sugs.length;renderSug();}
+ else if(e.key==='Escape'){e.preventDefault();closeSug();}
+});
+$('#sug').addEventListener('mousedown',e=>e.preventDefault());
+$('#sug').addEventListener('click',e=>{const li=e.target.closest('li[data-i]');if(li)pick(+li.dataset.i);});
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#sf'))closeSug();});
+$('#sf').addEventListener('submit',async e=>{
+ e.preventDefault();
+ if(sugs.length)return pick(sugI>=0?sugI:0);
+ const q=$('#q').value.trim();if(!q)return;closeSug();busy(true);
+ try{const c=map.getCenter();const r=await fetchT(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1&lang=en&lat=${c.lat}&lon=${c.lng}`,{},10000);const j=await r.json();const f=j.features?.[0];if(!f)throw new Error('no match');
+  goTo(f);const s=fmtPlace(f.properties||{});toast(s.sub?`${s.main}, ${s.sub}`:s.main);$('#q').blur();}
+ catch(err){toast("Couldn't find that place.",true);}finally{busy(false);}
+});
 function loadExample(){
  clearAll();S.name='Example: Waukesha to Lake Mills';$('#name').value=S.name;S.mode='snap';setMode();
  [[43.0120,-88.2440],[43.0045,-88.3770],[43.0135,-88.4730],[43.0700,-88.9110]].forEach(addPoint);
