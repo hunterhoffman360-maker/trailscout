@@ -50,6 +50,14 @@ button{cursor:pointer}
 #map{height:100%;background:var(--chip)}
 .tbn{position:absolute;left:12px;right:12px;top:12px;z-index:1000;background:var(--panel);border:2px solid var(--blaze);border-radius:12px;padding:12px 14px;font-size:15px;box-shadow:0 6px 24px rgba(0,0,0,.2)}
 .tbn .btn{margin-top:8px;display:flex}
+.mtools{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:900;display:flex;gap:2px;padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,.18);opacity:.94;max-width:calc(100% - 20px)}
+.mtools button{display:flex;align-items:center;gap:5px;border:0;background:transparent;border-radius:999px;padding:0 11px;min-height:38px;font-size:14px;font-weight:500;white-space:nowrap;transition:background .15s,opacity .15s}
+.mtools button:hover:not(:disabled){background:var(--chip)}
+.mtools button:disabled{opacity:.35;cursor:default}
+.mtools button.arm,.mtools button.arm:hover:not(:disabled){background:#b8322a;color:#fff}
+@media(max-width:600px){.mtools button{padding:0 9px;font-size:13px;gap:4px}}
+.mtools svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+@media(max-width:359px){.mtools button{padding:0 9px;font-size:13px}.mtools button span{display:none}.mtools button.arm span{display:inline}.mtools svg{width:19px;height:19px}.mtools button{min-width:44px;justify-content:center}}
 .panel{overflow-y:auto;border-left:1px solid var(--line);background:var(--bg);padding:14px;display:flex;flex-direction:column;gap:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
 .card h3{margin:0 0 8px;font:600 19px/1.2 "Barlow Condensed",sans-serif}
@@ -67,6 +75,12 @@ button{cursor:pointer}
 </style>
 <div class="app">
 <div class="mapwrap"><div id="map" aria-label="Route map"></div>
+<div class="mtools" role="toolbar" aria-label="Route tools">
+  <button id="bUndo" title="Remove the last point"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span></button>
+  <button id="bBack" title="Add a return leg back to the start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4"/><path d="M20 16H5l4 4"/></svg><span>Out &amp; back</span></button>
+  <button id="bRev" title="Ride the route the other way"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4L3 8M7 4l4 4"/><path d="M17 4v16l-4-4m4 4 4-4"/></svg><span>Reverse</span></button>
+  <button id="bClear" title="Clear the route"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg><span>Clear</span></button>
+</div>
 <div id="tbn" class="tbn" hidden><b>The map background isn't loading.</b> This usually means the file is open inside a preview that blocks outside content, such as the Claude app's file viewer or a phone's file app. Download the file and open it directly in Chrome, Safari or Edge. Routing, elevation and stops need the same internet access. <button class="btn" id="tbnX">Dismiss</button></div></div>
 <aside class="panel">
 
@@ -76,12 +90,6 @@ button{cursor:pointer}
     <div class="seg" role="group" aria-label="Drawing mode">
       <button id="mSnap" aria-pressed="true">Snap to bike paths</button><button id="mFree" aria-pressed="false">Freehand</button>
     </div>
-  </div>
-  <div class="tools">
-    <button class="btn" id="bUndo">Undo</button>
-    <button class="btn" id="bBack">Out &amp; back</button>
-    <button class="btn" id="bRev">Reverse</button>
-    <button class="btn" id="bClear">Clear</button>
   </div>
   <div class="tools">
     <label class="btn" for="gpx">Import GPX</label><input type="file" id="gpx" accept=".gpx,application/gpx+xml" hidden>
@@ -282,6 +290,7 @@ function drawRoute(){
   const end=i===S.wps.length-1&&i>0,start=i===0;
   L.circleMarker(p,{radius:start||end?8:5,color:'#fff',weight:2,fillColor:start?'#1f4d36':end?'#18201c':'#e8632b',fillOpacity:1}).bindTooltip(start?'Start':end?'Finish':'Point '+(i+1)).addTo(wpL);
  });
+ $('#bUndo').disabled=!S.wps.length;$('#bClear').disabled=!S.wps.length;$('#bBack').disabled=!S.legs.length;$('#bRev').disabled=!S.legs.length;
  $('#hint').textContent=!S.wps.length?'Tap the map to set a start point, then keep tapping to add points. Each new point is routed along bike paths and roads.':'Keep tapping to extend the route. Use Out & back to ride home the same way.';
 }
 function renderStats(){
@@ -579,7 +588,10 @@ $('#name').oninput=e=>{S.name=e.target.value;save();};
 $('#bUndo').onclick=()=>chain=chain.then(undo);
 $('#bBack').onclick=()=>chain=chain.then(outBack);
 $('#bRev').onclick=()=>chain=chain.then(reverseRoute);
-$('#bClear').onclick=()=>chain=chain.then(clearAll);
+let clearArm=null;
+$('#bClear').onclick=()=>{const b=$('#bClear'),lbl=b.querySelector('span');
+ if(!clearArm){b.classList.add('arm');toast('Tap Clear again to erase the route.');lbl.textContent='Sure?';clearArm=setTimeout(()=>{b.classList.remove('arm');lbl.textContent='Clear';clearArm=null;},3000);return;}
+ clearTimeout(clearArm);clearArm=null;b.classList.remove('arm');lbl.textContent='Clear';chain=chain.then(clearAll);};
 $('#bExp').onclick=exportGPX;$('#bEx').onclick=loadExample;
 $('#bAn').onclick=analyze;$('#bSum').onclick=summarize;$('#bCopy').onclick=copyBrief;
 $('#gpx').onchange=async e=>{const f=e.target.files[0];if(f)importGPX(await f.text(),f.name);e.target.value='';};
