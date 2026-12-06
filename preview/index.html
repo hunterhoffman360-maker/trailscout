@@ -16,6 +16,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#f4f3ee,#101412);--panel:light-dark(#ffffff,#181e1b);--ink:light-dark(#18201c,#e8ece8);--muted:light-dark(#5b665e,#9ba79f);--line:light-dark(#e1e3dc,#2a332e);--chip:light-dark(#eef1eb,#222a26);--pine:light-dark(#1f4d36,#5fbf8a);--pineBg:#1f4d36;--blaze:#e8632b}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -832,12 +833,18 @@ async function aiOne(sp,S0,brg,i,incl,dest){
  let k=1,leg=await vRoute(ptsFor(k),sp);
  const kmOf=l=>sp.shape==='out_and_back'?l.km*2:l.km;
  const fixable=sp.shape!=='point_to_point'&&!(sp.shape==='out_and_back'&&incl);
- if(fixable&&sp.target_distance_km&&Math.abs(kmOf(leg)/D-1)>0.12){k*=D/kmOf(leg);leg=await vRoute(ptsFor(k),sp);}
+ if(fixable&&Math.abs(kmOf(leg)/D-1)>0.08&&kmOf(leg)>0.2){k*=D/kmOf(leg);leg=await vRoute(ptsFor(k),sp);}
  let coords=leg.coords,steps=leg.steps;
  if(sp.shape==='out_and_back'){coords=coords.concat(coords.slice(0,-1).reverse());steps=steps.concat(steps.slice().reverse());}
  const [stats,climb]=await Promise.all([vTrace(leg.coords,sp).catch(()=>({trail_share:0,busy_road_share:0,busy_crossings:0,named_ways:[]})),climbOf(coords).catch(()=>0)]);
  if(sp.shape==='out_and_back')stats.busy_crossings*=2;
  return {id:'ABCD'[i],coords,steps,distance_km:+kmOf(leg).toFixed(2),climb_m:Math.round(climb),...stats};
+}
+function aiOverlap(a,b){
+ const st=Math.max(1,Math.floor(b.length/40)),samp=b.filter((x,i)=>i%st===0),st2=Math.max(1,Math.floor(a.length/600)),ref=a.filter((x,i)=>i%st2===0);
+ const cos=Math.cos(b[0][0]*Math.PI/180);let near=0;
+ for(const p of samp){for(const q of ref){const dy=(p[0]-q[0])*111195,dx=(p[1]-q[1])*111195*cos;if(dx*dx+dy*dy<120*120){near++;break;}}}
+ return samp.length?near/samp.length:0;
 }
 function aiScore(c,sp){
  const D=aiTargetKm(sp),perKm=c.climb_m/Math.max(1,c.distance_km);
@@ -890,9 +897,19 @@ async function aiBuild(more){
   let incl=null,dest=null;
   if(sp.include_places.length){aiRender('Finding '+sp.include_places[0]+'…');incl=await geocodeNear(sp.include_places[0],AI.start);}
   if(sp.shape==='point_to_point'){aiRender('Finding '+(sp.destination||'the destination')+'…');dest=sp.destination?await geocodeNear(sp.destination,AI.start):null;if(!dest)throw new Error("Couldn't find the destination. Try naming a nearby town or park.");}
-  const base=(AI.seed*45+(sp.shape==='point_to_point'?0:15))%360,out=[];
-  for(let i=0;i<4;i++){aiRender(`Building option ${i+1} of 4…`);try{out.push(await aiOne(sp,AI.start,(base+i*90)%360,i,incl,dest));}catch(e){console.warn('candidate failed',e);}}
-  if(!out.length)throw new Error("Couldn't build routes from here. Try a different start point or a shorter distance.");
+  const base=(AI.seed*22.5+(sp.shape==='point_to_point'?0:15))%360,out=[],D=aiTargetKm(sp);
+  const order=[0,4,2,6,1,5,3,7],tries=sp.shape==='point_to_point'?4:8;
+  for(let n=0;n<tries&&out.length<4;n++){
+   aiRender(`Building options… (${out.length} found, trying direction ${n+1} of ${tries})`);
+   try{
+    const c=await aiOne(sp,AI.start,(base+order[n]*45)%360,sp.shape==='point_to_point'?n:out.length,incl,dest);
+    const ratio=c.distance_km/D;
+    if(sp.shape!=='point_to_point'&&!(sp.shape==='out_and_back'&&incl)&&(ratio<0.6||ratio>1.6)){console.warn('skipping off-length candidate',c.distance_km);continue;}
+    if(out.some(o=>aiOverlap(o.coords,c.coords)>0.8)){console.warn('skipping near-duplicate');continue;}
+    out.push(c);
+   }catch(e){console.warn('candidate failed',e);}
+  }
+  if(!out.length)throw new Error("Couldn't build routes of that length from here. Try another start point or a different distance.");
   out.forEach(c=>c.score=aiScore(c,sp));out.sort((a,b)=>b.score-a.score);
   const top=out.slice(0,3);top.forEach((c,i)=>{c.id='ABC'[i];c.color=AIC[i];});
   AI.cands=top;AI.sel=top[0].id;top[0].rec=true;aiDraw();aiRender('Comparing the options…');
