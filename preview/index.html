@@ -852,6 +852,11 @@ function aiScore(c,sp){
  if(sp.hills==='flat')s-=0.04*perKm;else if(sp.hills==='rolling')s-=0.05*Math.abs(perKm-10);else if(sp.hills==='hilly')s+=0.03*perKm;
  return s;
 }
+function aiUnits(t){
+ if(!t||S.units!=='mi')return t||'';
+ return t.replace(/(\d+(?:\.\d+)?)\s?-?(km|kilomet(?:re|er)s?)\b/gi,(m,n)=>(+n/1.609344).toFixed(1)+' mi')
+         .replace(/(\d+(?:\.\d+)?)\s?(?:m|metres?|meters?)\b(?![\/a-z])/gi,(m,n)=>Math.round(+n*3.28084)+' ft');
+}
 function aiSpecChips(sp){
  const u=S.units,D=sp.target_distance_km,d=D?(u==='mi'?(D/1.609344).toFixed(1)+' mi':D.toFixed(1)+' km'):'distance not set';
  const ch=[{bike:'Bike',run:'Run',walk:'Walk'}[sp.activity],{loop:'Loop',out_and_back:'Out & back',point_to_point:'To '+(sp.destination||'destination')}[sp.shape],d];
@@ -862,7 +867,7 @@ function aiSpecChips(sp){
 function aiRender(prog){
  const sp=AI.spec,out=$('#aiOut');if(!sp){out.innerHTML=prog?`<p class="aiprog">${esc(prog)}</p>`:'';return;}
  let h=`<div class="aichips">${aiSpecChips(sp)}</div>`;
- if(sp.summary)h+=`<p class="ainote s">${esc(sp.summary)}</p>`;
+ if(sp.summary)h+=`<p class="ainote s">${esc(aiUnits(sp.summary))}</p>`;
  sp.questions.forEach(q=>{h+=`<p class="ainote q"><b>Claude asks:</b> ${esc(q)} You can add the answer to your description and build again.</p>`;});
  if(sp.safety_note)h+=`<p class="ainote s">${esc(sp.safety_note)}</p>`;
  if(sp.prefer_lit)h+='<p class="ainote w">Street lighting isn\'t in the map data TrailScout uses yet, so lit paths can\'t be checked.</p>';
@@ -916,7 +921,7 @@ async function aiBuild(more){
   map.fitBounds(L.latLngBounds(top.flatMap(c=>c.coords)),{padding:[30,30]});
   try{
    const ex=await aiPost('/v1/explain',{code,request:AI.prompt,spec:sp,candidates:top.map(c=>({id:c.id,distance_km:c.distance_km,climb_m:c.climb_m,trail_share:c.trail_share,busy_road_share:c.busy_road_share,busy_crossings:c.busy_crossings,lit_share:null,named_ways:c.named_ways}))});
-   AI.overview=ex.overview||'';(ex.candidates||[]).forEach(x=>{const c=top.find(t=>t.id===x.id);if(c){c.title=x.title;c.why=x.why;}});
+   AI.overview=aiUnits(ex.overview||'');(ex.candidates||[]).forEach(x=>{const c=top.find(t=>t.id===x.id);if(c){c.title=x.title;c.why=aiUnits(x.why);}});
    if(ex.recommended_id&&top.some(c=>c.id===ex.recommended_id)){top.forEach(c=>c.rec=c.id===ex.recommended_id);AI.sel=ex.recommended_id;}
   }catch(e){toast('Showing the options without explanations: '+e.message,true);}
   aiDraw();aiRender();$('#aiMore').hidden=false;$('#aiClear').hidden=false;
