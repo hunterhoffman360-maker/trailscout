@@ -144,6 +144,7 @@ button{cursor:pointer}
 .bars .lbl span:last-child{white-space:nowrap;color:var(--muted)}
 .bar{height:6px;border-radius:3px;background:var(--chip);overflow:hidden}.bar i{display:block;height:100%;background:var(--pine)}
 .empty{color:var(--muted);font-size:14px;margin:0}
+.stale{background:var(--chip);border-left:3px solid var(--blaze);padding:6px 10px;border-radius:6px;font-size:14px;margin:0 0 8px}.pois li.stale-li{display:block;cursor:default;border-top:0}.pois li.stale-li:hover{background:none}
 </style>
 <section class="card">
   <h3>Elevation</h3>
@@ -253,7 +254,10 @@ const casing=L.polyline([],{color:'#fff',weight:8,opacity:.8}).addTo(map);
 const line=L.polyline([],{color:'#e8632b',weight:5,opacity:.95}).addTo(map);
 const wpL=L.layerGroup().addTo(map),poiL=L.layerGroup().addTo(map);
 const hov=L.circleMarker([0,0],{radius:7,color:'#fff',weight:3,fillColor:'#1f4d36',fillOpacity:1});
-map.on('click',e=>addPoint([e.latlng.lat,e.latlng.lng]));
+let popupOpen=false,swallowClick=false;
+map.on('popupopen',()=>{popupOpen=true;});map.on('popupclose',()=>{popupOpen=false;});
+map.on('preclick',()=>{swallowClick=popupOpen;});
+map.on('click',e=>{if(swallowClick){swallowClick=false;return;}addPoint([e.latlng.lat,e.latlng.lng]);});
 
 /* ---------- trailheads: built-in Wisconsin list + OpenStreetMap when zoomed in ---------- */
 /* Coordinates geocoded from OpenStreetMap using TrailLink and Wisconsin DNR trailhead addresses (Dec 2026). */
@@ -355,7 +359,9 @@ function clearAll(){S.wps=[];S.legs=[];S.name='';$('#name').value='';S.places={s
 /* ---------- commit & render ---------- */
 function commit(){
  if(anRun){anRun=0;if(anCtl)anCtl.abort();}
- S.pois=[];S.places={start:'',end:''};$('#sum').innerHTML='';$('#brief').value='';
+ S.places={start:'',end:''};
+ if(S.poiRaw&&fullCoords().length>1)processPois();else{S.pois=[];S.poiRaw=null;S.poiArea=null;S.poiStale=false;}
+ markSummaryStale();
  save();drawRoute();renderStats();renderWays();renderPois();
  elevTok++;S.elev=null;elevMsg=fullCoords().length>1?'Loading elevation…':'Draw a route to see its profile.';
  drawProfile();renderClimbs();clearTimeout(elevTimer);elevTimer=setTimeout(loadElev,700);
@@ -364,7 +370,7 @@ function drawRoute(){
  const cs=fullCoords();line.setLatLngs(cs);casing.setLatLngs(cs);wpL.clearLayers();poiL.clearLayers();map.removeLayer(hov);
  S.wps.forEach((p,i)=>{
   const end=i===S.wps.length-1&&i>0,start=i===0;
-  L.circleMarker(p,{radius:start||end?8:5,color:'#fff',weight:2,fillColor:start?'#1f4d36':end?'#18201c':'#e8632b',fillOpacity:1}).bindTooltip(start?'Start':end?'Finish':'Point '+(i+1)).addTo(wpL);
+  L.circleMarker(p,{bubblingMouseEvents:false,radius:start||end?8:5,color:'#fff',weight:2,fillColor:start?'#1f4d36':end?'#18201c':'#e8632b',fillOpacity:1}).bindTooltip(start?'Start':end?'Finish':'Point '+(i+1)).addTo(wpL);
  });
  $('#bUndo').disabled=!S.wps.length;$('#bClear').disabled=!S.wps.length;$('#bBack').disabled=!S.legs.length;$('#bRev').disabled=!S.legs.length;
  $('#hint').textContent=!S.wps.length?'Tap the map to set a start point, then keep tapping to add points. Each new point is routed along bike paths and roads.':'Keep tapping to extend the route. Use Out & back to ride home the same way.';
@@ -514,9 +520,15 @@ async function analyze(){
   try{sessionStorage.setItem(ck,JSON.stringify(data));}catch(e){}
  }
  reverseEnds(cs);
+ S.poiRaw=data.elements||[];S.poiArea=sampleRoute(cs);processPois();renderPois();
+ toast(`Found ${S.pois.length} places along the route.`);
+}
+/* classify saved search results against the current route, so stops survive route edits */
+function processPois(){
+ const cs=fullCoords(),cd=cumDist(cs);
  const cos=Math.cos(cs[0][0]*Math.PI/180),near=(lat,lon)=>{let bi=0,bd=Infinity;for(let i=0;i<cs.length;i++){const a=cs[i][0]-lat,b=(cs[i][1]-lon)*cos,d=a*a+b*b;if(d<bd){bd=d;bi=i;}}return [bi,Math.sqrt(bd)*111195];};
  const out=[];
- for(const el of data.elements||[]){
+ for(const el of S.poiRaw||[]){
   const t=el.tags||{},lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon;if(lat==null)continue;
   const cat=CATS.find(c=>c.t(t));if(!cat)continue;
   const name=t.name||DEF[t.amenity];if(!name)continue;
@@ -525,8 +537,20 @@ async function analyze(){
   if(out.some(o=>o.name===name&&o.cat===cat.id&&Math.abs(o.d-cd[i])<1000))continue;
   out.push({name,cat:cat.id,kind,d:cd[i],off,lat,lon});
  }
- S.pois=out.sort((a,b)=>a.d-b.d);renderPois();
- toast(`Found ${S.pois.length} places along the route.`);
+ S.pois=out.sort((a,b)=>a.d-b.d);
+ S.poiStale=routeBeyond(cs,S.poiArea);
+}
+function sampleRoute(cs,n=400){const st=Math.max(1,Math.floor(cs.length/n));return cs.filter((c,i)=>i%st===0||i===cs.length-1);}
+function routeBeyond(cs,area){
+ if(!area||!area.length)return false;const cos=Math.cos(cs[0][0]*Math.PI/180),st=Math.max(1,Math.floor(cs.length/400));
+ for(let i=0;i<cs.length;i+=st){let bd=Infinity;for(const a of area){const x=cs[i][0]-a[0],y=(cs[i][1]-a[1])*cos,d=x*x+y*y;if(d<bd)bd=d;}if(Math.sqrt(bd)*111195>1500)return true;}
+ return false;
+}
+function markSummaryStale(){const el=$('#sum');if(el.textContent.trim()&&!el.querySelector('.stale')&&!el.querySelector('.empty'))el.insertAdjacentHTML('afterbegin','<p class="stale">The route has changed since this summary was written. Write it again for an updated version.</p>');}
+function poiCard(p){
+ const d=document.createElement('div');d.className='thp';
+ d.innerHTML=`<b>${esc(p.name)}</b><span>${esc(p.kind)} · ${S.units} ${mk(p.d)}${p.off>150?' · '+fmtD(p.off)+' off route':''}</span><button class="btn primary">Add to route</button>`;
+ d.querySelector('button').onclick=()=>{map.closePopup();addPoint([p.lat,p.lon]);};return d;
 }
 async function reverseEnds(cs){
  const rv=async c=>{try{const r=await fetchT(`https://photon.komoot.io/reverse?lat=${c[0]}&lon=${c[1]}`,{},10000);const j=await r.json();const p=j.features?.[0]?.properties||{};return [p.name,p.city||p.town||p.village,p.state].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', ');}catch(e){return '';}};
@@ -538,11 +562,11 @@ function renderPois(){
  $('#chips').innerHTML=S.pois.length?CATS.map(c=>`<button class="chip" data-c="${c.id}" aria-pressed="${!S.off.has(c.id)}"><i class="dot" style="background:${c.color}"></i>${esc(c.label)} ${cnt(c.id)}</button>`).join(''):'';
  const vis=S.pois.filter(p=>!S.off.has(p.cat));
  if(!S.pois.length){$('#pois').innerHTML=`<li style="cursor:default;display:block"><p class="empty">${fullCoords().length>1?'Tap "Find stops" to list places near this route.':'Finds towns, food and drink, water and restrooms, bike help, sights and parks near the route, listed by mile, using OpenStreetMap data.'}</p></li>`;return;}
- $('#pois').innerHTML=vis.slice(0,300).map((p,i)=>{const c=CATS.find(x=>x.id===p.cat);return `<li data-i="${S.pois.indexOf(p)}"><span class="mi">${mk(p.d)}</span><span><span class="nm"><i class="dot" style="background:${c.color}"></i>${esc(p.name)}</span><span class="kd">${esc(p.kind)}${p.off>150?' · '+fmtD(p.off)+' off route':' · on route'}</span></span></li>`;}).join('')||'<li style="cursor:default;display:block"><p class="empty">All categories are hidden.</p></li>';
- vis.forEach(p=>{const c=CATS.find(x=>x.id===p.cat);L.circleMarker([p.lat,p.lon],{radius:p.cat==='town'?6:5,color:'#fff',weight:1.5,fillColor:c.color,fillOpacity:.95}).bindTooltip(`${esc(p.name)} · ${S.units} ${mk(p.d)}`).addTo(poiL);});
+ $('#pois').innerHTML=(S.poiStale?'<li class="stale-li"><p class="stale">Your route now goes beyond the area that was searched. Tap "Find stops" to cover the new parts.</p></li>':'')+vis.slice(0,300).map((p,i)=>{const c=CATS.find(x=>x.id===p.cat);return `<li data-i="${S.pois.indexOf(p)}"><span class="mi">${mk(p.d)}</span><span><span class="nm"><i class="dot" style="background:${c.color}"></i>${esc(p.name)}</span><span class="kd">${esc(p.kind)}${p.off>150?' · '+fmtD(p.off)+' off route':' · on route'}</span></span></li>`;}).join('')||'<li style="cursor:default;display:block"><p class="empty">All categories are hidden.</p></li>';
+ vis.forEach(p=>{const c=CATS.find(x=>x.id===p.cat);L.circleMarker([p.lat,p.lon],{bubblingMouseEvents:false,radius:p.cat==='town'?6:5,color:'#fff',weight:1.5,fillColor:c.color,fillOpacity:.95}).bindPopup(()=>poiCard(p)).bindTooltip(`${esc(p.name)} · ${S.units} ${mk(p.d)}`).addTo(poiL);});
 }
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;const id=b.dataset.c;S.off.has(id)?S.off.delete(id):S.off.add(id);renderPois();});
-$('#pois').addEventListener('click',e=>{const li=e.target.closest('li[data-i]');if(!li)return;const p=S.pois[+li.dataset.i];map.setView([p.lat,p.lon],Math.max(map.getZoom(),14));L.popup().setLatLng([p.lat,p.lon]).setContent(`<b>${esc(p.name)}</b><br>${esc(p.kind)} · ${S.units} ${mk(p.d)}`).openOn(map);if(innerWidth<900)$('#map').scrollIntoView({behavior:'smooth'});});
+$('#pois').addEventListener('click',e=>{const li=e.target.closest('li[data-i]');if(!li)return;const p=S.pois[+li.dataset.i];map.setView([p.lat,p.lon],Math.max(map.getZoom(),14));L.popup().setLatLng([p.lat,p.lon]).setContent(poiCard(p)).openOn(map);if(innerWidth<900)$('#map').scrollIntoView({behavior:'smooth'});});
 
 /* ---------- brief & summary ---------- */
 function buildBrief(){
