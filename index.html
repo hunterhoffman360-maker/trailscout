@@ -160,7 +160,8 @@ button{cursor:pointer}
 <style>
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 .chip{border:1px solid var(--line);background:var(--chip);border-radius:99px;padding:5px 10px;font-size:14px;display:inline-flex;align-items:center;gap:6px;min-height:34px}
-.chip[aria-pressed=false]{opacity:.45}
+.chip[aria-pressed=true]{background:var(--pineBg);border-color:var(--pineBg);color:#fff}.chip.dim{opacity:.5}.chip.all{font-weight:600}
+.chip[aria-pressed=true] .dot{box-shadow:0 0 0 2px #fff}
 .dot{width:10px;height:10px;border-radius:50%;flex:none}
 .pois{list-style:none;margin:0;padding:0;max-height:420px;overflow-y:auto}
 .pois li{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;padding:8px 2px;border-top:1px solid var(--line);cursor:pointer}
@@ -214,7 +215,7 @@ textarea{width:100%;height:180px;border:1px solid var(--line);border-radius:8px;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MI=1609.344;
-const S={pmode:'speed',wps:[],legs:[],name:'',units:'mi',mode:'snap',elev:null,pois:[],places:{start:'',end:''},off:new Set()};
+const S={pmode:'speed',wps:[],legs:[],name:'',units:'mi',mode:'snap',elev:null,pois:[],places:{start:'',end:''},sel:new Set()};
 let elevTok=0,elevTimer=null,elevMsg='Draw a route to see its profile.',busyN=0,geom=null;
 
 /* ---------- helpers ---------- */
@@ -559,13 +560,14 @@ async function reverseEnds(cs){
 function renderPois(){
  poiL.clearLayers();
  const cnt=id=>S.pois.filter(p=>p.cat===id).length;
- $('#chips').innerHTML=S.pois.length?CATS.map(c=>`<button class="chip" data-c="${c.id}" aria-pressed="${!S.off.has(c.id)}"><i class="dot" style="background:${c.color}"></i>${esc(c.label)} ${cnt(c.id)}</button>`).join(''):'';
- const vis=S.pois.filter(p=>!S.off.has(p.cat));
+ const sel=S.sel;
+ $('#chips').innerHTML=S.pois.length?(sel.size?'<button class="chip all" data-c="all">Show all</button>':'')+CATS.map(c=>`<button class="chip${sel.size&&!sel.has(c.id)?' dim':''}" data-c="${c.id}" aria-pressed="${sel.has(c.id)}"><i class="dot" style="background:${c.color}"></i>${esc(c.label)} ${cnt(c.id)}</button>`).join(''):'';
+ const vis=S.pois.filter(p=>!sel.size||sel.has(p.cat));
  if(!S.pois.length){$('#pois').innerHTML=`<li style="cursor:default;display:block"><p class="empty">${fullCoords().length>1?'Tap "Find stops" to list places near this route.':'Finds towns, food and drink, water and restrooms, bike help, sights and parks near the route, listed by mile, using OpenStreetMap data.'}</p></li>`;return;}
- $('#pois').innerHTML=(S.poiStale?'<li class="stale-li"><p class="stale">Your route now goes beyond the area that was searched. Tap "Find stops" to cover the new parts.</p></li>':'')+vis.slice(0,300).map((p,i)=>{const c=CATS.find(x=>x.id===p.cat);return `<li data-i="${S.pois.indexOf(p)}"><span class="mi">${mk(p.d)}</span><span><span class="nm"><i class="dot" style="background:${c.color}"></i>${esc(p.name)}</span><span class="kd">${esc(p.kind)}${p.off>150?' · '+fmtD(p.off)+' off route':' · on route'}</span></span></li>`;}).join('')||'<li style="cursor:default;display:block"><p class="empty">All categories are hidden.</p></li>';
+ $('#pois').innerHTML=(S.poiStale?'<li class="stale-li"><p class="stale">Your route now goes beyond the area that was searched. Tap "Find stops" to cover the new parts.</p></li>':'')+vis.slice(0,300).map((p,i)=>{const c=CATS.find(x=>x.id===p.cat);return `<li data-i="${S.pois.indexOf(p)}"><span class="mi">${mk(p.d)}</span><span><span class="nm"><i class="dot" style="background:${c.color}"></i>${esc(p.name)}</span><span class="kd">${esc(p.kind)}${p.off>150?' · '+fmtD(p.off)+' off route':' · on route'}</span></span></li>`;}).join('')||'<li style="cursor:default;display:block"><p class="empty">Nothing found in the selected categories.</p></li>';
  vis.forEach(p=>{const c=CATS.find(x=>x.id===p.cat);L.circleMarker([p.lat,p.lon],{bubblingMouseEvents:false,radius:p.cat==='town'?6:5,color:'#fff',weight:1.5,fillColor:c.color,fillOpacity:.95}).bindPopup(()=>poiCard(p)).bindTooltip(`${esc(p.name)} · ${S.units} ${mk(p.d)}`).addTo(poiL);});
 }
-$('#chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;const id=b.dataset.c;S.off.has(id)?S.off.delete(id):S.off.add(id);renderPois();});
+$('#chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;const id=b.dataset.c;if(id==='all')S.sel.clear();else S.sel.has(id)?S.sel.delete(id):S.sel.add(id);renderPois();});
 $('#pois').addEventListener('click',e=>{const li=e.target.closest('li[data-i]');if(!li)return;const p=S.pois[+li.dataset.i];map.setView([p.lat,p.lon],Math.max(map.getZoom(),14));L.popup().setLatLng([p.lat,p.lon]).setContent(poiCard(p)).openOn(map);if(innerWidth<900)$('#map').scrollIntoView({behavior:'smooth'});});
 
 /* ---------- brief & summary ---------- */
