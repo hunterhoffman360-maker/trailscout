@@ -110,13 +110,20 @@ button{cursor:pointer}
 .stat b{display:block;font:600 clamp(24px,3vw,30px)/1.1 "Barlow Condensed",sans-serif;white-space:nowrap}
 .stat span{font-size:13px;color:var(--muted)}
 .unitrow{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+.spd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.spd [hidden]{display:none!important}.spd label,#paceBox{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+#paceBox input{width:48px;text-align:center;padding:0 4px}#paceBox b{font-weight:600;color:var(--ink)}
+.unitrow input::-webkit-outer-spin-button,.unitrow input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}.unitrow input{-moz-appearance:textfield}
 .unitrow input{width:64px;height:36px;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 8px;font-size:16px}
 .seg.sm button{min-height:34px;padding:4px 10px;font-size:14px}
 </style>
 <section>
   <div class="unitrow">
     <div class="seg sm" role="group" aria-label="Units"><button id="uMi" aria-pressed="true">mi / ft</button><button id="uKm" aria-pressed="false">km / m</button></div>
-    <label>Flat speed <input id="speed" type="number" min="3" max="40" step="0.5" value="13"> <span id="spU">mph</span></label>
+    <div class="spd">
+      <div class="seg sm" role="group" aria-label="Speed or pace"><button id="kSpd" aria-pressed="true">Speed</button><button id="kPace" aria-pressed="false">Pace</button></div>
+      <label id="spdBox"><input id="speed" type="number" inputmode="decimal" min="1" max="40" step="0.5" value="13" aria-label="Flat speed"> <span id="spU">mph</span></label>
+      <span id="paceBox" hidden><input id="pMin" type="number" inputmode="numeric" min="2" max="59" value="9" aria-label="Pace minutes"><b>:</b><input id="pSec" type="number" inputmode="numeric" min="0" max="59" value="00" aria-label="Pace seconds"> <span id="pU">/mi</span></span>
+    </div>
   </div>
   <div class="stats" style="margin-top:8px">
     <div class="stat"><b id="sDist">0 mi</b><span>Distance</span></div>
@@ -206,7 +213,7 @@ textarea{width:100%;height:180px;border:1px solid var(--line);border-radius:8px;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MI=1609.344;
-const S={wps:[],legs:[],name:'',units:'mi',mode:'snap',elev:null,pois:[],places:{start:'',end:''},off:new Set()};
+const S={pmode:'speed',wps:[],legs:[],name:'',units:'mi',mode:'snap',elev:null,pois:[],places:{start:'',end:''},off:new Set()};
 let elevTok=0,elevTimer=null,elevMsg='Draw a route to see its profile.',busyN=0,geom=null;
 
 /* ---------- helpers ---------- */
@@ -362,12 +369,26 @@ function drawRoute(){
  $('#bUndo').disabled=!S.wps.length;$('#bClear').disabled=!S.wps.length;$('#bBack').disabled=!S.legs.length;$('#bRev').disabled=!S.legs.length;
  $('#hint').textContent=!S.wps.length?'Tap the map to set a start point, then keep tapping to add points. Each new point is routed along bike paths and roads.':'Keep tapping to extend the route. Use Out & back to ride home the same way.';
 }
+function paceSec(){return (parseInt($('#pMin').value,10)||0)*60+(parseInt($('#pSec').value,10)||0);}
+function setPace(sec){sec=Math.max(60,Math.round(sec));$('#pMin').value=Math.floor(sec/60);$('#pSec').value=String(sec%60).padStart(2,'0');}
+function curSpeed(){if(S.pmode==='pace'){const t=paceSec();return t>0?3600/t:0;}return parseFloat($('#speed').value)||0;}
+function fmtPaceSpeed(){return S.pmode==='pace'?`${$('#pMin').value||0}:${String(parseInt($('#pSec').value,10)||0).padStart(2,'0')} per ${S.units}`:`${$('#speed').value} ${S.units==='mi'?'mph':'km/h'}`;}
+function setPMode(m){
+ if(m===S.pmode)return;
+ if(m==='pace'){if(S.pk&&S.pk.speed===$('#speed').value)setPace(S.pk.pace);else{const sp=parseFloat($('#speed').value)||13;setPace(3600/sp);}}
+ else{const sp=curSpeed();if(sp>0){$('#speed').value=sp.toFixed(1);S.pk={speed:$('#speed').value,pace:paceSec()};}}
+ S.pmode=m;showPMode();save();renderStats();
+}
+function showPMode(){$('#kSpd').setAttribute('aria-pressed',S.pmode!=='pace');$('#kPace').setAttribute('aria-pressed',S.pmode==='pace');$('#spdBox').hidden=S.pmode==='pace';$('#paceBox').hidden=S.pmode!=='pace';}
 function renderStats(){
  const cs=fullCoords(),tot=cs.length>1?cumDist(cs).at(-1):0;
  $('#sDist').textContent=fmtD(tot);
  const e=S.elev;$('#sGain').textContent=e?fmtE(e.gain):'–';$('#sHigh').textContent=e?fmtE(e.max):'–';
- const sp=parseFloat($('#speed').value)||13;
- if(tot>0){const h=dU(tot)/sp+(e?e.gain/1000:0);const hh=Math.floor(h),mm=Math.round((h-hh)*60);$('#sTime').textContent=hh?`${hh}h ${String(mm).padStart(2,'0')}m`:`${mm} min`;}else $('#sTime').textContent='–';
+ const sp=curSpeed();
+ /* hill allowance per hour of climbing: cycling ~1000 m/h, running ~1800 m/h equivalent (+1 min per 30 m), walking pace (slower than 13:00/mi) Naismith 600 m/h */
+ const walk=S.pmode==='pace'&&sp<(S.units==='mi'?4.6:7.4),climbRate=S.pmode==='pace'?(walk?600:1800):1000;
+ if(tot>0&&sp>0){const h=dU(tot)/sp+(e?e.gain/climbRate:0);const hh=Math.floor(h),mm=Math.round((h-hh)*60);$('#sTime').textContent=hh?`${hh}h ${String(mm).padStart(2,'0')}m`:`${mm} min`;}else $('#sTime').textContent='–';
+ S.estTime=$('#sTime').textContent;
 }
 function renderWays(){
  const m=new Map();let tot=0;
@@ -527,9 +548,10 @@ $('#pois').addEventListener('click',e=>{const li=e.target.closest('li[data-i]');
 function buildBrief(){
  const cs=fullCoords();if(cs.length<2)return '';
  const cd=cumDist(cs),tot=cd.at(-1),loop=hav(cs[0],cs.at(-1))<300,L2=[];
- L2.push(`ROUTE: ${S.name||'Untitled route'}`,`Activity: bike ride. Today's date: ${today()}.`);
+ L2.push(`ROUTE: ${S.name||'Untitled route'}`,`Activity: ${S.pmode==='pace'?(curSpeed()<(S.units==='mi'?4.6:7.4)?'walk or hike':'run'):'bike ride'}. Today's date: ${today()}.`);
  if(S.places.start)L2.push(`Starts near: ${S.places.start}`);if(S.places.end&&!loop)L2.push(`Ends near: ${S.places.end}`);
  L2.push(`Distance: ${fmtD(tot)}${loop?' (finishes back at the start: loop or out-and-back)':''}`);
+ L2.push(`Planned ${S.pmode==='pace'?'pace':'speed'}: ${fmtPaceSpeed()}; estimated moving time ${S.estTime||'unknown'}.`);
  if(S.elev){const e=S.elev;L2.push(`Elevation: climbing ${fmtE(e.gain)}, descending ${fmtE(e.loss)}, low ${fmtE(e.min)}, high ${fmtE(e.max)}.`);
   if(e.climbs.length)L2.push('Main climbs: '+e.climbs.map(c=>`${S.units} ${mk(c.from)}–${mk(c.to)} (+${fmtE(c.gain)}, avg ${(c.gain/Math.max(1,c.to-c.from)*100).toFixed(1)}%)`).join('; '));}
  if(S.ways&&S.ways.length)L2.push('Roads and trails used (share of distance): '+S.ways.map(w=>`${w.name} ${Math.round(w.p*100)}%`).join('; '));
@@ -538,7 +560,7 @@ function buildBrief(){
  }else L2.push('Places along the route: not looked up yet.');
  const every=Math.max(tot/20,1000),sm=[];let nx=0;cs.forEach((c,i)=>{if(cd[i]>=nx){sm.push(`${mk(cd[i])}:${c[0].toFixed(4)},${c[1].toFixed(4)}`);nx=cd[i]+every;}});
  L2.push(`Route coordinates (${S.units} marker: lat,lon): `+sm.join(' | '));
- return `Write an overview of this planned bike route for the rider who drew it. Cover:
+ return `Write an overview of this planned route for the person who drew it (activity below). Cover:
 1. Terrain: surface types, how hilly it is, and where the climbs are.
 2. Scenery, section by section in riding order.
 3. Stops and attractions by mile marker: food and drink, water, restrooms, bike help, sights.
@@ -649,18 +671,21 @@ function loadExample(){
  [[43.0120,-88.2440],[43.0045,-88.3770],[43.0135,-88.4730],[43.0700,-88.9110]].forEach(addPoint);
  chain.then(()=>{if(fullCoords().length>1)map.fitBounds(line.getBounds(),{padding:[30,30]});});
 }
-function save(){try{localStorage.setItem('ts_route',JSON.stringify({wps:S.wps,legs:S.legs,name:S.name,units:S.units,mode:S.mode,speed:$('#speed').value}));}catch(e){}}
-function restore(){try{const d=JSON.parse(localStorage.getItem('ts_route')||'null');if(d){Object.assign(S,{wps:d.wps||[],legs:d.legs||[],name:d.name||'',units:d.units||'mi',mode:d.mode||'snap'});$('#name').value=S.name;if(d.speed)$('#speed').value=d.speed;}
+function save(){try{localStorage.setItem('ts_route',JSON.stringify({wps:S.wps,legs:S.legs,name:S.name,units:S.units,mode:S.mode,speed:$('#speed').value,pmode:S.pmode,pace:paceSec()}));}catch(e){}}
+function restore(){try{const d=JSON.parse(localStorage.getItem('ts_route')||'null');if(d){Object.assign(S,{wps:d.wps||[],legs:d.legs||[],name:d.name||'',units:d.units||'mi',mode:d.mode||'snap'});$('#name').value=S.name;if(d.speed)$('#speed').value=d.speed;S.pmode=d.pmode==='pace'?'pace':'speed';if(d.pace>0)setPace(d.pace);}
  const k=localStorage.getItem('ts_key');if(k)$('#key').value=k;const m=localStorage.getItem('ts_model');if(m)$('#model').value=m;}catch(e){}}
 function setMode(){$('#mSnap').setAttribute('aria-pressed',S.mode==='snap');$('#mFree').setAttribute('aria-pressed',S.mode==='free');}
-function setUnits(u){const old=S.units;S.units=u;$('#uMi').setAttribute('aria-pressed',u==='mi');$('#uKm').setAttribute('aria-pressed',u==='km');$('#spU').textContent=u==='mi'?'mph':'km/h';
- if(old!==u){const v=parseFloat($('#speed').value)||13;$('#speed').value=(u==='km'?v*1.609:v/1.609).toFixed(1);}
+function setUnits(u){const old=S.units;S.units=u;$('#uMi').setAttribute('aria-pressed',u==='mi');$('#uKm').setAttribute('aria-pressed',u==='km');$('#spU').textContent=u==='mi'?'mph':'km/h';$('#pU').textContent='/'+u;
+ if(old!==u){const v=parseFloat($('#speed').value)||13;$('#speed').value=(u==='km'?v*1.609:v/1.609).toFixed(1);const t=paceSec();if(t>0)setPace(u==='km'?t/1.609344:t*1.609344);}
  save();renderStats();renderWays();renderPois();renderClimbs();drawProfile();}
 
 $('#mSnap').onclick=()=>{S.mode='snap';setMode();save();};
 $('#mFree').onclick=()=>{S.mode='free';setMode();save();};
 $('#uMi').onclick=()=>setUnits('mi');$('#uKm').onclick=()=>setUnits('km');
 $('#speed').oninput=()=>{renderStats();save();};
+$('#kSpd').onclick=()=>setPMode('speed');$('#kPace').onclick=()=>setPMode('pace');
+['#pMin','#pSec'].forEach(id=>{$(id).oninput=()=>{renderStats();save();};});
+$('#pSec').onblur=()=>{let v=parseInt($('#pSec').value,10)||0;if(v>59){$('#pMin').value=(parseInt($('#pMin').value,10)||0)+Math.floor(v/60);v%=60;}$('#pSec').value=String(v).padStart(2,'0');renderStats();save();};
 $('#name').oninput=e=>{S.name=e.target.value;save();};
 $('#bUndo').onclick=()=>chain=chain.then(undo);
 $('#bBack').onclick=()=>chain=chain.then(outBack);
@@ -675,7 +700,7 @@ $('#gpx').onchange=async e=>{const f=e.target.files[0];if(f)importGPX(await f.te
 $('#key').onchange=e=>{try{localStorage.setItem('ts_key',e.target.value.trim());}catch(x){}};
 $('#model').onchange=e=>{try{localStorage.setItem('ts_model',e.target.value.trim());}catch(x){}};
 
-restore();setMode();setUnits(S.units);commit();thFar();
+restore();setMode();showPMode();setUnits(S.units);commit();thFar();
 if(fullCoords().length>1)map.fitBounds(line.getBounds(),{padding:[30,30]});
 }
 </script>
