@@ -802,13 +802,14 @@ async function vRoute(pts,sp){
 }
 async function vTrace(coords,sp){
  const st=Math.max(1,Math.floor(coords.length/1500)),pts=coords.filter((c,i)=>i%st===0||i===coords.length-1);
- const r=await fetchT(VAL+'/trace_attributes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({encoded_polyline:encode6(pts),shape_match:'map_snap',costing:aiCosting(sp).costing,filters:{attributes:['edge.use','edge.road_class','edge.length','edge.names','node.intersecting_edge.road_class','node.intersecting_edge.use'],action:'include'}})},30000);
+ const r=await fetchT(VAL+'/trace_attributes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({encoded_polyline:encode6(pts),shape_match:'map_snap',costing:aiCosting(sp).costing,filters:{attributes:['edge.use','edge.road_class','edge.length','edge.names','edge.cycle_lane','node.intersecting_edge.road_class','node.intersecting_edge.use'],action:'include'}})},30000);
  const j=await r.json();if(!r.ok)throw new Error(j.error||('trace '+r.status));
- let tot=0,trail=0,busyL=0,cross=0;const names=new Map(),BUSY=/^(motorway|trunk|primary|secondary)$/,OFF=/^(cycleway|footway|path|pedestrian|mountain_bike|bridleway|track)$/;
- for(const e of j.edges||[]){const L2=e.length||0;tot+=L2;if(OFF.test(e.use||''))trail+=L2;const onBusy=e.use==='road'&&BUSY.test(e.road_class||'');if(onBusy)busyL+=L2;
+ let tot=0,trail=0,busyL=0,cross=0,lane=0;const names=new Map(),BUSY=/^(motorway|trunk|primary|secondary)$/,OFF=/^(cycleway|path|mountain_bike|bridleway|track)$/,WALK=/^(footway|pedestrian)$/;
+ /* sidewalks are often mapped as unnamed footways: only named walkways count as trails */
+ for(const e of j.edges||[]){const L2=e.length||0;tot+=L2;const named=(e.names||[]).length>0;if(OFF.test(e.use||'')||(WALK.test(e.use||'')&&named))trail+=L2;if(e.use==='road'&&/^(dedicated|separated)$/.test(e.cycle_lane||''))lane+=L2;const onBusy=e.use==='road'&&BUSY.test(e.road_class||'');if(onBusy)busyL+=L2;
   const ie=(e.end_node&&e.end_node.intersecting_edges)||[];if(!onBusy&&ie.some(x=>x.use==='road'&&BUSY.test(x.road_class||'')))cross++;
   const n=(e.names||[])[0];if(n)names.set(n,(names.get(n)||0)+L2);}
- return {trail_share:tot?trail/tot:0,busy_road_share:tot?busyL/tot:0,busy_crossings:cross,named_ways:[...names].sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0])};
+ return {trail_share:tot?trail/tot:0,bike_lane_share:tot?lane/tot:0,busy_road_share:tot?busyL/tot:0,busy_crossings:cross,named_ways:[...names].sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0])};
 }
 async function climbOf(coords){
  const cd=cumDist(coords),tot=cd.at(-1),n=Math.max(20,Math.min(100,Math.round(tot/250))),pts=[];let j=0;
@@ -822,7 +823,19 @@ async function geocodeNear(q,near){
  return null;
 }
 function aiTargetKm(sp){return sp.target_distance_km||{bike:25,run:8,walk:5}[sp.activity]||10;}
+function cutAt(coords,m){const out=[coords[0]];let acc=0;for(let i=1;i<coords.length;i++){const d=hav(coords[i-1],coords[i]);if(acc+d>=m){const f=(m-acc)/(d||1);out.push([coords[i-1][0]+(coords[i][0]-coords[i-1][0])*f,coords[i-1][1]+(coords[i][1]-coords[i-1][1])*f]);return out;}acc+=d;out.push(coords[i]);}return out;}
+function cutSteps(steps,m){const out=[];let acc=0;for(const st of steps){if(acc>=m)break;const d=Math.min(st.dist,m-acc);out.push({name:st.name,dist:d});acc+=st.dist;}return out;}
+async function aiOutBack(sp,S0,brg){
+ const D=aiTargetKm(sp),half=D*1000/2;
+ const leg=await vRoute([S0,destPoint(S0,brg,D/2*1.15)],sp);
+ const out=cutAt(leg.coords,half),steps=cutSteps(leg.steps,half);
+ const coords=out.concat(out.slice(0,-1).reverse());
+ const [stats,climb]=await Promise.all([vTrace(out,sp).catch(()=>({trail_share:0,bike_lane_share:0,busy_road_share:0,busy_crossings:0,named_ways:[]})),climbOf(coords).catch(()=>0)]);
+ stats.busy_crossings*=2;
+ return {coords,steps:steps.concat(steps.slice().reverse()),distance_km:+(cumDist(coords).at(-1)/1000).toFixed(2),climb_m:Math.round(climb),...stats};
+}
 async function aiOne(sp,S0,brg,i,incl,dest){
+ if(sp.shape==='out_and_back'&&!incl){const c=await aiOutBack(sp,S0,brg);c.id='ABCD'[i%4];return c;}
  const D=aiTargetKm(sp);
  const ptsFor=k=>{
   if(sp.shape==='point_to_point'){const dk=hav(S0,dest)/1000,mid=[(S0[0]+dest[0])/2,(S0[1]+dest[1])/2],off=[0,0.2,-0.2,0.35][i%4]*dk;return off?[S0,destPoint(mid,(bearing(S0,dest)+90)%360,off),dest]:[S0,dest];}
@@ -836,7 +849,7 @@ async function aiOne(sp,S0,brg,i,incl,dest){
  if(fixable&&Math.abs(kmOf(leg)/D-1)>0.08&&kmOf(leg)>0.2){k*=D/kmOf(leg);leg=await vRoute(ptsFor(k),sp);}
  let coords=leg.coords,steps=leg.steps;
  if(sp.shape==='out_and_back'){coords=coords.concat(coords.slice(0,-1).reverse());steps=steps.concat(steps.slice().reverse());}
- const [stats,climb]=await Promise.all([vTrace(leg.coords,sp).catch(()=>({trail_share:0,busy_road_share:0,busy_crossings:0,named_ways:[]})),climbOf(coords).catch(()=>0)]);
+ const [stats,climb]=await Promise.all([vTrace(leg.coords,sp).catch(()=>({trail_share:0,bike_lane_share:0,busy_road_share:0,busy_crossings:0,named_ways:[]})),climbOf(coords).catch(()=>0)]);
  if(sp.shape==='out_and_back')stats.busy_crossings*=2;
  return {id:'ABCD'[i],coords,steps,distance_km:+kmOf(leg).toFixed(2),climb_m:Math.round(climb),...stats};
 }
@@ -875,7 +888,7 @@ function aiRender(prog){
  if(prog)h+=`<p class="aiprog">${esc(prog)}</p>`;
  if(AI.cands.length){
   h+=(AI.overview?`<p class="ainote s">${esc(AI.overview)}</p>`:'')+'<div class="cands">'+AI.cands.map(c=>{
-   const st=[fmtD(c.distance_km*1000),fmtE(c.climb_m)+' climb',Math.round(c.trail_share*100)+'% trails & paths',c.busy_crossings+' busy crossing'+(c.busy_crossings===1?'':'s')];
+   const st=[fmtD(c.distance_km*1000),fmtE(c.climb_m)+' climb',Math.round(c.trail_share*100)+'% trails & paths'];if(c.bike_lane_share>=0.05)st.push(Math.round(c.bike_lane_share*100)+'% street bike lanes');st.push(c.busy_crossings+' busy crossing'+(c.busy_crossings===1?'':'s'));
    return `<div class="cand${AI.sel===c.id?' sel':''}" data-id="${c.id}"><div class="top"><i class="sw" style="background:${c.color}"></i><b>${esc(c.title||'Option '+c.id)}</b>${c.rec?'<span class="rec">Best match</span>':''}</div><div class="st">${st.map(esc).join(' · ')}</div>${c.why?`<p>${esc(c.why)}</p>`:''}<button class="btn primary" data-use="${c.id}">Use this route</button></div>`;}).join('')+'</div>';
  }
  out.innerHTML=h;
@@ -902,9 +915,10 @@ async function aiBuild(more){
   let incl=null,dest=null;
   if(sp.include_places.length){aiRender('Finding '+sp.include_places[0]+'…');incl=await geocodeNear(sp.include_places[0],AI.start);}
   if(sp.shape==='point_to_point'){aiRender('Finding '+(sp.destination||'the destination')+'…');dest=sp.destination?await geocodeNear(sp.destination,AI.start):null;if(!dest)throw new Error("Couldn't find the destination. Try naming a nearby town or park.");}
-  const base=(AI.seed*22.5+(sp.shape==='point_to_point'?0:15))%360,out=[],D=aiTargetKm(sp);
+  const base=(AI.seed*22.5+(sp.shape==='loop'?15:0))%360,out=[],D=aiTargetKm(sp);
   const order=[0,4,2,6,1,5,3,7],tries=sp.shape==='point_to_point'?4:8;
-  for(let n=0;n<tries&&out.length<4;n++){
+  const want=sp.shape==='out_and_back'&&!incl?8:4;
+  for(let n=0;n<tries&&out.length<want;n++){
    aiRender(`Building options… (${out.length} found, trying direction ${n+1} of ${tries})`);
    try{
     const c=await aiOne(sp,AI.start,(base+order[n]*45)%360,sp.shape==='point_to_point'?n:out.length,incl,dest);
@@ -920,7 +934,7 @@ async function aiBuild(more){
   AI.cands=top;AI.sel=top[0].id;top[0].rec=true;aiDraw();aiRender('Comparing the options…');
   map.fitBounds(L.latLngBounds(top.flatMap(c=>c.coords)),{padding:[30,30]});
   try{
-   const ex=await aiPost('/v1/explain',{code,request:AI.prompt,spec:sp,candidates:top.map(c=>({id:c.id,distance_km:c.distance_km,climb_m:c.climb_m,trail_share:c.trail_share,busy_road_share:c.busy_road_share,busy_crossings:c.busy_crossings,lit_share:null,named_ways:c.named_ways}))});
+   const ex=await aiPost('/v1/explain',{code,request:AI.prompt,spec:sp,candidates:top.map(c=>({id:c.id,distance_km:c.distance_km,climb_m:c.climb_m,trail_share:c.trail_share,busy_road_share:c.busy_road_share,busy_crossings:c.busy_crossings,lit_share:null,named_ways:c.named_ways,highlights:['trail_share counts only off-street trails and named paths, not sidewalks',Math.round((c.bike_lane_share||0)*100)+'% of the distance is painted bike lanes on streets (not trails)']}))});
    AI.overview=aiUnits(ex.overview||'');(ex.candidates||[]).forEach(x=>{const c=top.find(t=>t.id===x.id);if(c){c.title=x.title;c.why=aiUnits(x.why);}});
    if(ex.recommended_id&&top.some(c=>c.id===ex.recommended_id)){top.forEach(c=>c.rec=c.id===ex.recommended_id);AI.sel=ex.recommended_id;}
   }catch(e){toast('Showing the options without explanations: '+e.message,true);}
