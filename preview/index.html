@@ -101,7 +101,7 @@ button{cursor:pointer}
 .cands{display:grid;gap:8px;margin-top:10px}
 .cand{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel);cursor:pointer}
 .cand.sel{border-color:var(--blaze);box-shadow:0 0 0 2px color-mix(in srgb,var(--blaze) 35%,transparent)}
-.cand .top{display:flex;align-items:center;gap:8px}.cand .sw{width:14px;height:14px;border-radius:4px;flex:none}
+.cand .ctop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cand .sw{width:14px;height:14px;border-radius:4px;flex:none}
 .cand b{font-size:16px}.cand .rec{font-size:12px;background:var(--pineBg);color:#fff;border-radius:99px;padding:1px 8px;margin-left:auto;white-space:nowrap}
 .cand .st{font-size:13px;color:var(--muted);margin:4px 0}.cand p{margin:4px 0;font-size:14px}
 .cand .btn{margin-top:6px;min-height:36px;padding:6px 12px}
@@ -889,7 +889,7 @@ function aiRender(prog){
  if(AI.cands.length){
   h+=(AI.overview?`<p class="ainote s">${esc(AI.overview)}</p>`:'')+'<div class="cands">'+AI.cands.map(c=>{
    const st=[fmtD(c.distance_km*1000),fmtE(c.climb_m)+' climb',Math.round(c.trail_share*100)+'% trails & paths'];if(c.bike_lane_share>=0.05)st.push(Math.round(c.bike_lane_share*100)+'% street bike lanes');st.push(c.busy_crossings+' busy crossing'+(c.busy_crossings===1?'':'s'));
-   return `<div class="cand${AI.sel===c.id?' sel':''}" data-id="${c.id}"><div class="top"><i class="sw" style="background:${c.color}"></i><b>${esc(c.title||'Option '+c.id)}</b>${c.rec?'<span class="rec">Best match</span>':''}</div><div class="st">${st.map(esc).join(' · ')}</div>${c.why?`<p>${esc(c.why)}</p>`:''}<button class="btn primary" data-use="${c.id}">Use this route</button></div>`;}).join('')+'</div>';
+   return `<div class="cand${AI.sel===c.id?' sel':''}" data-id="${c.id}"><div class="ctop"><i class="sw" style="background:${c.color}"></i><b>${esc(c.title||'Option '+c.id)}</b>${c.rec?'<span class="rec">Best match</span>':''}</div><div class="st">${st.map(esc).join(' · ')}</div>${c.why?`<p>${esc(c.why)}</p>`:''}<button class="btn primary" data-use="${c.id}">Use this route</button></div>`;}).join('')+'</div>';
  }
  out.innerHTML=h;
 }
@@ -930,6 +930,8 @@ async function aiBuild(more){
   }
   if(!out.length)throw new Error("Couldn't build routes of that length from here. Try another start point or a different distance.");
   out.forEach(c=>c.score=aiScore(c,sp));out.sort((a,b)=>b.score-a.score);
+  /* when trails were asked for, don't offer options with a small fraction of the best trail share */
+  if(sp.prefer_trails>=0.6){const best=Math.max(...out.map(c=>c.trail_share));if(best>=0.3){for(let k=out.length-1;k>0;k--)if(out[k].trail_share<best*0.5)out.splice(k,1);}}
   const top=out.slice(0,3);top.forEach((c,i)=>{c.id='ABC'[i];c.color=AIC[i];});
   AI.cands=top;AI.sel=top[0].id;top[0].rec=true;aiDraw();aiRender('Comparing the options…');
   map.fitBounds(L.latLngBounds(top.flatMap(c=>c.coords)),{padding:[30,30]});
