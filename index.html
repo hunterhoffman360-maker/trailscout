@@ -16,6 +16,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#f4f3ee,#101412);--panel:light-dark(#ffffff,#181e1b);--ink:light-dark(#18201c,#e8ece8);--muted:light-dark(#5b665e,#9ba79f);--line:light-dark(#e1e3dc,#2a332e);--chip:light-dark(#eef1eb,#222a26);--pine:light-dark(#1f4d36,#5fbf8a);--pineBg:#1f4d36;--blaze:#e8632b}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -88,6 +89,33 @@ button{cursor:pointer}
 </div>
 <div id="tbn" class="tbn" hidden><b>The map background isn't loading.</b> This usually means the file is open inside a preview that blocks outside content, such as the Claude app's file viewer or a phone's file app. Download the file and open it directly in Chrome, Safari or Edge. Routing, elevation and stops need the same internet access. <button class="btn" id="tbnX">Dismiss</button></div></div>
 <aside class="panel">
+
+<style>
+.ai{border-color:light-dark(#f3c9b3,#5a3a2a);background:light-dark(#fffaf6,#1d1916)}
+.ai h3 .spark{color:var(--blaze)}
+.ai textarea{height:auto;min-height:84px;font:16px/1.45 Barlow,system-ui,sans-serif;resize:vertical}
+.aiq{font-size:13px;color:var(--muted)}
+.aichips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}.aichips span{background:var(--chip);border:1px solid var(--line);border-radius:99px;padding:3px 10px;font-size:13px}
+.ainote{font-size:14px;margin:6px 0;padding:6px 10px;border-radius:6px;background:var(--chip)}.ainote.q{border-left:3px solid #2563eb}.ainote.s{border-left:3px solid var(--pine)}.ainote.w{border-left:3px solid var(--blaze)}
+.aiprog{font-size:14px;color:var(--muted);margin:10px 0}
+.cands{display:grid;gap:8px;margin-top:10px}
+.cand{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel);cursor:pointer}
+.cand.sel{border-color:var(--blaze);box-shadow:0 0 0 2px color-mix(in srgb,var(--blaze) 35%,transparent)}
+.cand .ctop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cand .sw{width:14px;height:14px;border-radius:4px;flex:none}
+.cand b{font-size:16px}.cand .rec{font-size:12px;background:var(--pineBg);color:#fff;border-radius:99px;padding:1px 8px;margin-left:auto;white-space:nowrap}
+.cand .st{font-size:13px;color:var(--muted);margin:4px 0}.cand p{margin:4px 0;font-size:14px}
+.cand .btn{margin-top:6px;min-height:36px;padding:6px 12px}
+</style>
+<section class="card ai" id="aiCard">
+  <div class="row"><h3><span class="spark">✦</span> Describe your route</h3><span class="aiq" id="aiQuota"></span></div>
+  <textarea id="aiPrompt" rows="3" maxlength="600" placeholder="e.g. A 15 mile bike loop from here on trails where possible, few busy street crossings, some rolling hills" aria-label="Describe the route you want"></textarea>
+  <p class="hint" id="aiStartHint">Tap the map to set a start point, then describe the route you want.</p>
+  <div class="tools"><button class="btn primary" id="aiGo">Build routes</button><button class="btn" id="aiMore" hidden>Show different options</button><button class="btn" id="aiClear" hidden>Clear options</button></div>
+  <details id="aiCodeD"><summary>Invite code</summary>
+    <div class="set"><label>Invite code (kept only in this browser)<input type="text" id="aiCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. FRIENDS-XXXX"></label></div>
+  </details>
+  <div id="aiOut"></div>
+</section>
 
 <section class="card">
   <input id="name" class="title-in" placeholder="Name this route" aria-label="Route name">
@@ -192,7 +220,7 @@ textarea{width:100%;height:180px;border:1px solid var(--line);border-radius:8px;
     <button class="btn primary" id="bSum">Write summary with Claude</button>
     <button class="btn" id="bCopy">Copy brief for Claude chat</button>
   </div>
-  <p class="hint">Run "Find stops" first for the richest summary. No API key? Copy the brief and paste it into a Claude chat with web search on.</p>
+  <p class="hint" id="sumHint">Run "Find stops" first for the richest summary. Uses your invite code; no code? Copy the brief and paste it into a Claude chat with web search on.</p>
   <details id="setD"><summary>Claude API settings</summary>
     <div class="set">
       <label>API key (kept only in this browser)<input type="password" id="key" placeholder="sk-ant-…" autocomplete="off"></label>
@@ -204,7 +232,7 @@ textarea{width:100%;height:180px;border:1px solid var(--line);border-radius:8px;
   <details><summary>See the brief that gets sent</summary><textarea id="brief" readonly></textarea></details>
 </section>
 
-<p class="foot">Map data © OpenStreetMap contributors. Routing: FOSSGIS OSRM (bike profile). Elevation: Open-Meteo. Places: Overpass API, Photon. Free public services, so keep use light.</p>
+<p class="foot">Map data © OpenStreetMap contributors. Routing: FOSSGIS OSRM (bike profile) and Valhalla (FOSSGIS) for AI routes. Elevation: Open-Meteo. Places: Overpass API, Photon. Free public services, so keep use light.</p>
 </aside>
 </div>
 <div id="toast" role="status"></div>
@@ -373,7 +401,7 @@ function drawRoute(){
   const end=i===S.wps.length-1&&i>0,start=i===0;
   L.circleMarker(p,{bubblingMouseEvents:false,radius:start||end?8:5,color:'#fff',weight:2,fillColor:start?'#1f4d36':end?'#18201c':'#e8632b',fillOpacity:1}).bindTooltip(start?'Start':end?'Finish':'Point '+(i+1)).addTo(wpL);
  });
- $('#bUndo').disabled=!S.wps.length;$('#bClear').disabled=!S.wps.length;$('#bBack').disabled=!S.legs.length;$('#bRev').disabled=!S.legs.length;
+ $('#bUndo').disabled=!S.wps.length;if(typeof aiHint==='function')aiHint();$('#bClear').disabled=!S.wps.length;$('#bBack').disabled=!S.legs.length;$('#bRev').disabled=!S.legs.length;
  $('#hint').textContent=!S.wps.length?'Tap the map to set a start point, then keep tapping to add points. Each new point is routed along bike paths and roads.':'Keep tapping to extend the route. Use Out & back to ride home the same way.';
 }
 function paceSec(){return (parseInt($('#pMin').value,10)||0)*60+(parseInt($('#pSec').value,10)||0);}
@@ -601,7 +629,9 @@ function md(s){const ln=esc(s).split('\n');let h='',ul=false;const inl=t=>t.repl
  if(ul)h+='</ul>';return h;}
 async function summarize(){
  const brief=buildBrief();if(!brief)return toast('Draw a route first.');$('#brief').value=brief;
- const key=$('#key').value.trim();if(!key){$('#setD').open=true;$('#key').focus();return toast('Add a Claude API key, or use "Copy brief for Claude chat" instead.');}
+ const code=aiCodeVal();
+ if(code)return summarizeViaWorker(brief,code);
+ const key=$('#key').value.trim();if(!key){$('#aiCodeD').open=true;$('#aiCode').focus();return toast('Add your invite code (in "Describe your route"), or use "Copy brief for Claude chat".');}
  const b=$('#bSum');b.disabled=true;b.textContent='Writing…';busy(true);$('#sum').innerHTML='<p class="empty">Claude is writing the summary. With web search on this can take a minute.</p>';
  const call=async web=>{const body={model:$('#model').value.trim()||'claude-sonnet-5-5',max_tokens:3000,messages:[{role:'user',content:brief}]};if(web)body.tools=[{type:'web_search_20250305',name:'web_search',max_uses:5}];
   const r=await fetchT('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)},180000);
@@ -726,7 +756,234 @@ $('#gpx').onchange=async e=>{const f=e.target.files[0];if(f)importGPX(await f.te
 $('#key').onchange=e=>{try{localStorage.setItem('ts_key',e.target.value.trim());}catch(x){}};
 $('#model').onchange=e=>{try{localStorage.setItem('ts_model',e.target.value.trim());}catch(x){}};
 
-restore();setMode();showPMode();setUnits(S.units);commit();thFar();
+
+/* ---------- AI route builder (via the TrailScout Worker + Valhalla routing) ---------- */
+const AIW='https://trailscout-ai.hunterhoffman360.workers.dev';
+const VAL='https://valhalla1.openstreetmap.de';
+const AIC=['#2563eb','#9333ea','#0f766e','#c2410c'];
+const AI={spec:null,prompt:'',cands:[],sel:null,seed:0,busy:false,start:null,layer:L.layerGroup().addTo(map)};
+function aiCodeVal(){return ($('#aiCode').value||'').trim().toUpperCase();}
+function aiHint(){
+ const has=S.wps.length>0;
+ $('#aiStartHint').textContent=has?'Starts from your first route point (the green dot). Tap Clear on the map bar to pick a different start.':'Tap the map to set a start point, then describe the route you want.';
+}
+async function aiQuota(){
+ const code=aiCodeVal(),el=$('#aiQuota');
+ if(!code){el.textContent='Needs an invite code';return;}
+ try{const r=await fetchT(`${AIW}/v1/quota?code=${encodeURIComponent(code)}`,{},10000);const j=await r.json();
+  if(!j.valid){el.textContent='Invite code not recognized';return;}
+  el.textContent=`${j.routes.left} of ${j.routes.limit} AI routes left today`;
+  $('#sumHint').textContent=`Run "Find stops" first for the richest summary. ${j.summaries.left} of ${j.summaries.limit} AI summaries left today with your invite code.`;
+ }catch(e){el.textContent='';}
+}
+async function aiPost(path,body){
+ const r=await fetchT(AIW+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},path==='/v1/summary'?180000:45000);
+ let j={};try{j=await r.json();}catch(e){}
+ if(!r.ok)throw new Error(j.error||('The AI service answered '+r.status));
+ return j;
+}
+function destPoint(p,brg,km){const R=6371,b=brg*Math.PI/180,la=p[0]*Math.PI/180,lo=p[1]*Math.PI/180,d=km/R;const la2=Math.asin(Math.sin(la)*Math.cos(d)+Math.cos(la)*Math.sin(d)*Math.cos(b));const lo2=lo+Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(la),Math.cos(d)-Math.sin(la)*Math.sin(la2));return [la2*180/Math.PI,((lo2*180/Math.PI)+540)%360-180];}
+function bearing(a,b){const r=Math.PI/180,y=Math.sin((b[1]-a[1])*r)*Math.cos(b[0]*r),x=Math.cos(a[0]*r)*Math.sin(b[0]*r)-Math.sin(a[0]*r)*Math.cos(b[0]*r)*Math.cos((b[1]-a[1])*r);return (Math.atan2(y,x)/r+360)%360;}
+function decode6(str){let i=0,lat=0,lon=0;const out=[];while(i<str.length){let b,sh=0,r=0;do{b=str.charCodeAt(i++)-63;r|=(b&31)<<sh;sh+=5;}while(b>=32);lat+=(r&1)?~(r>>1):(r>>1);sh=0;r=0;do{b=str.charCodeAt(i++)-63;r|=(b&31)<<sh;sh+=5;}while(b>=32);lon+=(r&1)?~(r>>1):(r>>1);out.push([lat/1e6,lon/1e6]);}return out;}
+function encode6(cs){let pl=0,pn=0,out='';const enc=v=>{v=v<0?~(v<<1):(v<<1);let s='';while(v>=0x20){s+=String.fromCharCode((0x20|(v&0x1f))+63);v>>=5;}return s+String.fromCharCode(v+63);};for(const c of cs){const la=Math.round(c[0]*1e6),lo=Math.round(c[1]*1e6);out+=enc(la-pl)+enc(lo-pn);pl=la;pn=lo;}return out;}
+function aiCosting(sp,seek){
+ const pref=Math.max(sp.prefer_trails,sp.avoid_busy_roads,sp.prefer_busy_public_places?0.3:0);
+ const hills={flat:0.05,rolling:0.6,hilly:1,no_preference:0.4}[sp.hills]??0.4;
+ if(seek)return {costing:'bicycle',costing_options:{bicycle:{bicycle_type:'Hybrid',use_roads:0.02,use_hills:hills,avoid_bad_surfaces:sp.surface==='paved'?0.9:0.4}}};
+ if(sp.activity==='bike')return {costing:'bicycle',costing_options:{bicycle:{bicycle_type:sp.surface==='paved'?'Road':'Hybrid',use_roads:+(0.5-0.45*pref).toFixed(2),use_hills:hills,avoid_bad_surfaces:sp.surface==='paved'?0.9:sp.surface==='unpaved_ok'?0.1:0.4}}};
+ return {costing:'pedestrian',costing_options:{pedestrian:{use_hills:hills,walkway_factor:+(1-0.5*pref).toFixed(2)}}};
+}
+async function vRoute(pts,sp,seek){
+ const mk=t=>({locations:pts.map((p,i)=>({lat:+p[0].toFixed(6),lon:+p[1].toFixed(6),type:(i===0||i===pts.length-1)?'break':t})),...aiCosting(sp,seek),units:'kilometers',directions_options:{units:'kilometers'}});
+ let r=await fetchT(VAL+'/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mk('through'))},30000),j=await r.json();
+ if(!r.ok){r=await fetchT(VAL+'/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mk('via'))},30000);j=await r.json();if(!r.ok)throw new Error(j.error||('routing '+r.status));}
+ const coords=j.trip.legs.flatMap((l,k)=>{const d=decode6(l.shape);return k?d.slice(1):d;});
+ const steps=j.trip.legs.flatMap(l=>l.maneuvers.filter(m=>m.length>0).map(m=>({name:(m.street_names||[])[0]||'',dist:m.length*1000})));
+ return {coords,steps,km:cumDist(coords).at(-1)/1000};
+}
+async function vTrace(coords,sp,seek){
+ const st=Math.max(1,Math.floor(coords.length/1500)),pts=coords.filter((c,i)=>i%st===0||i===coords.length-1);
+ const r=await fetchT(VAL+'/trace_attributes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({encoded_polyline:encode6(pts),shape_match:'map_snap',costing:aiCosting(sp,seek).costing,filters:{attributes:['edge.use','edge.road_class','edge.length','edge.names','edge.cycle_lane','node.intersecting_edge.road_class','node.intersecting_edge.use'],action:'include'}})},30000);
+ const j=await r.json();if(!r.ok)throw new Error(j.error||('trace '+r.status));
+ let tot=0,trail=0,busyL=0,cross=0,lane=0;const names=new Map(),BUSY=/^(motorway|trunk|primary|secondary)$/,OFF=/^(cycleway|path|mountain_bike|bridleway|track)$/,WALK=/^(footway|pedestrian)$/;
+ /* sidewalks are often mapped as unnamed footways: only named walkways count as trails */
+ for(const e of j.edges||[]){const L2=e.length||0;tot+=L2;const named=(e.names||[]).length>0;if(OFF.test(e.use||'')||(WALK.test(e.use||'')&&named))trail+=L2;if(e.use==='road'&&/^(dedicated|separated)$/.test(e.cycle_lane||''))lane+=L2;const onBusy=e.use==='road'&&BUSY.test(e.road_class||'');if(onBusy)busyL+=L2;
+  const ie=(e.end_node&&e.end_node.intersecting_edges)||[];if(!onBusy&&ie.some(x=>x.use==='road'&&BUSY.test(x.road_class||'')))cross++;
+  const n=(e.names||[])[0];if(n)names.set(n,(names.get(n)||0)+L2);}
+ return {trail_share:tot?trail/tot:0,bike_lane_share:tot?lane/tot:0,busy_road_share:tot?busyL/tot:0,busy_crossings:cross,named_ways:[...names].sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0])};
+}
+async function climbOf(coords){
+ const cd=cumDist(coords),tot=cd.at(-1),n=Math.max(20,Math.min(100,Math.round(tot/250))),pts=[];let j=0;
+ for(let i=0;i<n;i++){const t=tot*i/(n-1);while(j<cd.length-2&&cd[j+1]<t)j++;const sg=(cd[j+1]-cd[j])||1,f=Math.min(1,Math.max(0,(t-cd[j])/sg));pts.push([coords[j][0]+(coords[j+1][0]-coords[j][0])*f,coords[j][1]+(coords[j+1][1]-coords[j][1])*f]);}
+ const r=await fetchT(`https://api.open-meteo.com/v1/elevation?latitude=${pts.map(p=>p[0].toFixed(5)).join(',')}&longitude=${pts.map(p=>p[1].toFixed(5)).join(',')}`,{},20000);const el=(await r.json()).elevation||[];
+ const sm=el.map((_,i)=>{let s2=0,c=0;for(let k=Math.max(0,i-2);k<=Math.min(el.length-1,i+2);k++){s2+=el[k];c++;}return s2/c;});let g=0;for(let i=1;i<sm.length;i++){const d=sm[i]-sm[i-1];if(d>0)g+=d;}return g;
+}
+async function geocodeNear(q,near){
+ try{const r=await fetchT(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1&lat=${near[0]}&lon=${near[1]}`,{},8000);const f=(await r.json()).features?.[0];if(f){const p=[f.geometry.coordinates[1],f.geometry.coordinates[0]];if(hav(p,near)<60000)return p;}}catch(e){}
+ try{const r=await fetchT(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&limit=1&viewbox=${near[1]-0.5},${near[0]+0.4},${near[1]+0.5},${near[0]-0.4}`,{},10000);const n=(await r.json())[0];if(n){const p=[+n.lat,+n.lon];if(hav(p,near)<60000)return p;}}catch(e){}
+ return null;
+}
+function aiTargetKm(sp){return sp.target_distance_km||{bike:25,run:8,walk:5}[sp.activity]||10;}
+function cutAt(coords,m){const out=[coords[0]];let acc=0;for(let i=1;i<coords.length;i++){const d=hav(coords[i-1],coords[i]);if(acc+d>=m){const f=(m-acc)/(d||1);out.push([coords[i-1][0]+(coords[i][0]-coords[i-1][0])*f,coords[i-1][1]+(coords[i][1]-coords[i-1][1])*f]);return out;}acc+=d;out.push(coords[i]);}return out;}
+function cutSteps(steps,m){const out=[];let acc=0;for(const st of steps){if(acc>=m)break;const d=Math.min(st.dist,m-acc);out.push({name:st.name,dist:d});acc+=st.dist;}return out;}
+async function aiOutBack(sp,S0,brg,seek){
+ const D=aiTargetKm(sp),half=D*1000/2;
+ const leg=await vRoute([S0,destPoint(S0,brg,D/2*1.15)],sp,seek);
+ const out=cutAt(leg.coords,half),steps=cutSteps(leg.steps,half);
+ const coords=out.concat(out.slice(0,-1).reverse());
+ const [stats,climb]=await Promise.all([vTrace(out,sp,seek).catch(()=>({trail_share:0,bike_lane_share:0,busy_road_share:0,busy_crossings:0,named_ways:[]})),climbOf(coords).catch(()=>0)]);
+ stats.busy_crossings*=2;
+ return {kind:'out_and_back',turns_per_km:steps.length/Math.max(0.5,half/1000),coords,steps:steps.concat(steps.slice().reverse()),distance_km:+(cumDist(coords).at(-1)/1000).toFixed(2),climb_m:Math.round(climb),...stats};
+}
+async function aiOne(sp,S0,brg,i,incl,dest,seek){
+ if(sp.shape==='out_and_back'&&!incl){const c=await aiOutBack(sp,S0,brg,seek);c.id='ABCD'[i%4];return c;}
+ const D=aiTargetKm(sp);
+ const ptsFor=k=>{
+  if(sp.shape==='point_to_point'){const dk=hav(S0,dest)/1000,mid=[(S0[0]+dest[0])/2,(S0[1]+dest[1])/2],off=[0,0.2,-0.2,0.35][i%4]*dk;return off?[S0,destPoint(mid,(bearing(S0,dest)+90)%360,off),dest]:[S0,dest];}
+  if(sp.shape==='out_and_back')return [S0,incl||destPoint(S0,brg,k*D/2/1.25)];
+  const r=k*D/(2*Math.PI*1.25),C=destPoint(S0,brg,r),back=(brg+180)%360;
+  const p1=destPoint(C,(back+120)%360,r),p2=destPoint(C,(back+240)%360,r);return incl?[S0,incl,p2,S0]:[S0,p1,p2,S0];
+ };
+ let k=1,leg=await vRoute(ptsFor(k),sp,seek);
+ const kmOf=l=>sp.shape==='out_and_back'?l.km*2:l.km;
+ const fixable=sp.shape!=='point_to_point'&&!(sp.shape==='out_and_back'&&incl);
+ if(fixable&&Math.abs(kmOf(leg)/D-1)>0.08&&kmOf(leg)>0.2){k*=D/kmOf(leg);leg=await vRoute(ptsFor(k),sp,seek);}
+ let coords=leg.coords,steps=leg.steps;
+ if(sp.shape==='out_and_back'){coords=coords.concat(coords.slice(0,-1).reverse());steps=steps.concat(steps.slice().reverse());}
+ const [stats,climb]=await Promise.all([vTrace(leg.coords,sp,seek).catch(()=>({trail_share:0,bike_lane_share:0,busy_road_share:0,busy_crossings:0,named_ways:[]})),climbOf(coords).catch(()=>0)]);
+ if(sp.shape==='out_and_back')stats.busy_crossings*=2;
+ return {id:'ABCD'[i],kind:sp.shape,turns_per_km:leg.steps.length/Math.max(0.5,leg.km),coords,steps,distance_km:+kmOf(leg).toFixed(2),climb_m:Math.round(climb),...stats};
+}
+function aiOverlap(a,b){
+ const st=Math.max(1,Math.floor(b.length/40)),samp=b.filter((x,i)=>i%st===0),st2=Math.max(1,Math.floor(a.length/600)),ref=a.filter((x,i)=>i%st2===0);
+ const cos=Math.cos(b[0][0]*Math.PI/180);let near=0;
+ for(const p of samp){for(const q of ref){const dy=(p[0]-q[0])*111195,dx=(p[1]-q[1])*111195*cos;if(dx*dx+dy*dy<120*120){near++;break;}}}
+ return samp.length?near/samp.length:0;
+}
+function aiScore(c,sp){
+ const D=aiTargetKm(sp),perKm=c.climb_m/Math.max(1,c.distance_km);
+ let s=-2*Math.abs(c.distance_km-D)/D+1.2*sp.prefer_trails*c.trail_share-1.2*sp.avoid_busy_roads*c.busy_road_share-(sp.minimize_crossings?0.04:0.01)*c.busy_crossings;
+ if(sp.hills==='flat')s-=0.04*perKm;else if(sp.hills==='rolling')s-=0.05*Math.abs(perKm-10);else if(sp.hills==='hilly')s+=0.03*perKm;
+ s-=0.06*(c.turns_per_km||0);              /* simpler routes (fewer turns) rank higher */
+ if(c.kind&&c.kind!==sp.shape)s-=AI.loopAsked?0.6:0.05; /* other shape only wins if clearly better */
+ return s;
+}
+function aiUnits(t){
+ if(!t||S.units!=='mi')return t||'';
+ return t.replace(/(\d+(?:\.\d+)?)\s?-?(km|kilomet(?:re|er)s?)\b/gi,(m,n)=>(+n/1.609344).toFixed(1)+' mi')
+         .replace(/(\d+(?:\.\d+)?)\s?(?:m|metres?|meters?)\b(?![\/a-z])/gi,(m,n)=>Math.round(+n*3.28084)+' ft');
+}
+function aiSpecChips(sp){
+ const u=S.units,D=sp.target_distance_km,d=D?(u==='mi'?(D/1.609344).toFixed(1)+' mi':D.toFixed(1)+' km'):'distance not set';
+ const ch=[{bike:'Bike',run:'Run',walk:'Walk'}[sp.activity],{loop:'Loop',out_and_back:'Out & back',point_to_point:'To '+(sp.destination||'destination')}[sp.shape],d];
+ if(sp.prefer_trails>=0.5)ch.push('Trails preferred');if(sp.avoid_busy_roads>=0.5)ch.push('Avoid busy roads');if(sp.minimize_crossings)ch.push('Few busy crossings');
+ if(sp.hills!=='no_preference')ch.push({flat:'Flat',rolling:'Rolling hills',hilly:'Hilly'}[sp.hills]);if(sp.surface==='paved')ch.push('Paved');if(sp.prefer_busy_public_places)ch.push('Busy, public places');if(sp.include_places.length)ch.push('Via '+sp.include_places[0]);
+ return ch.map(x=>`<span>${esc(x)}</span>`).join('');
+}
+function aiRender(prog){
+ const sp=AI.spec,out=$('#aiOut');if(!sp){out.innerHTML=prog?`<p class="aiprog">${esc(prog)}</p>`:'';return;}
+ let h=`<div class="aichips">${aiSpecChips(sp)}</div>`;
+ if(sp.summary)h+=`<p class="ainote s">${esc(aiUnits(sp.summary))}</p>`;
+ sp.questions.forEach(q=>{h+=`<p class="ainote q"><b>Claude asks:</b> ${esc(q)} You can add the answer to your description and build again.</p>`;});
+ if(sp.safety_note)h+=`<p class="ainote s">${esc(sp.safety_note)}</p>`;
+ if(sp.prefer_lit)h+='<p class="ainote w">Street lighting isn\'t in the map data TrailScout uses yet, so lit paths can\'t be checked.</p>';
+ if(sp.avoid_places.length)h+=`<p class="ainote w">Avoiding specific places (${esc(sp.avoid_places.join(', '))}) isn't supported yet. Check the options on the map.</p>`;
+ if(prog)h+=`<p class="aiprog">${esc(prog)}</p>`;
+ if(AI.cands.length&&sp.shape==='loop'&&AI.cands.every(c=>c.kind==='out_and_back'))h+='<p class="ainote w">No loop from here stayed on trails nearly as well, so these are out-and-backs on the trail. Add "must be a loop" to your description if you need one.</p>';
+ if(AI.cands.length){
+  h+=(AI.overview?`<p class="ainote s">${esc(AI.overview)}</p>`:'')+'<div class="cands">'+AI.cands.map(c=>{
+   const st=[c.kind==='out_and_back'?'Out & back':c.kind==='loop'?'Loop':'One way',fmtD(c.distance_km*1000),fmtE(c.climb_m)+' climb',Math.round(c.trail_share*100)+'% trails & paths'];if(c.bike_lane_share>=0.05)st.push(Math.round(c.bike_lane_share*100)+'% street bike lanes');st.push(c.busy_crossings+' busy crossing'+(c.busy_crossings===1?'':'s'));
+   return `<div class="cand${AI.sel===c.id?' sel':''}" data-id="${c.id}"><div class="ctop"><i class="sw" style="background:${c.color}"></i><b>${esc(c.title||'Option '+c.id)}</b>${c.rec?'<span class="rec">Best match</span>':''}</div><div class="st">${st.map(esc).join(' · ')}</div>${c.why?`<p>${esc(c.why)}</p>`:''}<button class="btn primary" data-use="${c.id}">Use this route</button></div>`;}).join('')+'</div>';
+ }
+ out.innerHTML=h;
+}
+function aiDraw(){
+ AI.layer.clearLayers();
+ AI.cands.forEach(c=>{const sel=AI.sel===c.id;L.polyline(c.coords,{color:'#fff',weight:sel?9:6,opacity:.85,interactive:false}).addTo(AI.layer);
+  L.polyline(c.coords,{color:c.color,weight:sel?6:4,opacity:sel||!AI.sel?.95:.45,bubblingMouseEvents:false}).on('click',()=>{AI.sel=c.id;aiDraw();aiRender();}).bindTooltip(c.title||'Option '+c.id,{sticky:true}).addTo(AI.layer);});
+}
+async function aiBuild(more){
+ if(AI.busy)return;
+ const code=aiCodeVal();if(!code){$('#aiCodeD').open=true;$('#aiCode').focus();return toast('Enter your invite code first.');}
+ if(!S.wps.length)return toast('Tap the map to set your start point first.');
+ const prompt=$('#aiPrompt').value.trim();if(!more&&prompt.length<3)return toast('Describe the route you want in a sentence or two.');
+ AI.busy=true;busy(true);$('#aiGo').disabled=true;$('#aiMore').disabled=true;
+ try{
+  AI.start=S.wps[0];
+  if(!more){
+   AI.spec=null;AI.cands=[];AI.sel=null;AI.overview='';AI.seed=0;AI.layer.clearLayers();aiRender('Reading your request…');
+   const j=await aiPost('/v1/plan',{code,prompt,context:{start:{lat:AI.start[0],lon:AI.start[1]},units:S.units,activity:S.pmode==='pace'?(curSpeed()<(S.units==='mi'?4.6:7.4)?'walk':'run'):'bike'}});
+   AI.spec=j.spec;AI.prompt=prompt;
+  }else{AI.seed++;AI.cands=[];AI.sel=null;AI.overview='';AI.layer.clearLayers();}
+  const sp=AI.spec;
+  let incl=null,dest=null;
+  if(sp.include_places.length){aiRender('Finding '+sp.include_places[0]+'…');incl=await geocodeNear(sp.include_places[0],AI.start);}
+  if(sp.shape==='point_to_point'){aiRender('Finding '+(sp.destination||'the destination')+'…');dest=sp.destination?await geocodeNear(sp.destination,AI.start):null;if(!dest)throw new Error("Couldn't find the destination. Try naming a nearby town or park.");}
+  const base=(AI.seed*22.5)%360,out=[],D=aiTargetKm(sp),order=[0,4,2,6,1,5,3,7];
+  const trailFirst=sp.prefer_trails>=0.5&&sp.shape!=='point_to_point'&&!incl;
+  AI.loopAsked=sp.shape==='loop'&&/\bloops?\b|circuit|round[- ]?trip|not an? out|no out/i.test(AI.prompt);
+  const accept=c=>{const ratio=c.distance_km/D;
+   if(sp.shape!=='point_to_point'&&!(sp.shape==='out_and_back'&&incl)&&(ratio<0.6||ratio>1.6)){console.warn('skipping off-length candidate',c.distance_km);return;}
+   if(out.some(o=>aiOverlap(o.coords,c.coords)>0.8)){console.warn('skipping near-duplicate');return;}
+   out.push(c);};
+  /* 1) out-and-backs that follow the best path in each direction (trail-seeking when trails are wanted) */
+  if((sp.shape==='out_and_back'&&!incl)||trailFirst){
+   for(let n=0;n<8;n+=2){
+    aiRender(`Following paths out from your start… (direction ${n+1}–${n+2} of 8)`);
+    const res=await Promise.allSettled([0,1].map(k=>aiOutBack(sp,AI.start,(base+order[n+k]*45)%360,trailFirst)));
+    res.forEach(r=>{if(r.status==='fulfilled')accept(r.value);else console.warn('candidate failed',r.reason);});
+   }
+  }
+  /* 2) loops (or the requested shape) */
+  if(sp.shape!=='out_and_back'||incl){
+   const tries=sp.shape==='point_to_point'?4:8,before=out.length;
+   for(let n=0;n<tries&&out.length-before<4;n++){
+    aiRender(`Building ${sp.shape==='loop'?'loops':'options'}… (trying direction ${n+1} of ${tries})`);
+    try{accept(await aiOne(sp,AI.start,(base+15+order[n]*45)%360,sp.shape==='point_to_point'?n:out.length,incl,dest,trailFirst&&sp.shape!=='point_to_point'));}catch(e){console.warn('candidate failed',e);}
+   }
+  }
+  if(!out.length)throw new Error("Couldn't build routes of that length from here. Try another start point or a different distance.");
+  out.forEach(c=>c.score=aiScore(c,sp));out.sort((a,b)=>b.score-a.score);
+  /* when trails were asked for, don't offer options with a small fraction of the best trail share */
+  if(sp.prefer_trails>=0.6){const best=Math.max(...out.map(c=>c.trail_share));if(best>=0.3){for(let k=out.length-1;k>0;k--)if(out[k].trail_share<best*0.5)out.splice(k,1);}}
+  const top=out.slice(0,3);
+  const ensure=pred=>{if(top.some(pred))return;const c=out.find(pred);if(c&&top.length)top[top.length-1]=c;};
+  if(trailFirst)ensure(c=>c.kind==='out_and_back'&&c.trail_share>=0.6);
+  if(sp.shape==='loop')ensure(c=>c.kind==='loop');
+  top.sort((a,b)=>b.score-a.score);top.forEach((c,i)=>{c.id='ABC'[i];c.color=AIC[i];});
+  AI.cands=top;AI.sel=top[0].id;top[0].rec=true;aiDraw();aiRender('Comparing the options…');
+  map.fitBounds(L.latLngBounds(top.flatMap(c=>c.coords)),{padding:[30,30]});
+  try{
+   const ex=await aiPost('/v1/explain',{code,request:AI.prompt,spec:sp,candidates:top.map(c=>({id:c.id,distance_km:c.distance_km,climb_m:c.climb_m,trail_share:c.trail_share,busy_road_share:c.busy_road_share,busy_crossings:c.busy_crossings,lit_share:null,named_ways:c.named_ways,highlights:[c.kind==='out_and_back'?'shape: out-and-back on the same path (offered because it stays on trails; the request shape was '+sp.shape+')':'shape: '+c.kind,'about '+(c.turns_per_km||0).toFixed(1)+' turns per km (fewer = simpler to follow)','trail_share counts only off-street trails and named paths, not sidewalks',Math.round((c.bike_lane_share||0)*100)+'% of the distance is painted bike lanes on streets (not trails)']}))});
+   AI.overview=aiUnits(ex.overview||'');(ex.candidates||[]).forEach(x=>{const c=top.find(t=>t.id===x.id);if(c){c.title=c.kind==='out_and_back'?String(x.title||'').replace(/\bloop\b/i,'out-and-back'):x.title;c.why=aiUnits(x.why);}});
+   if(ex.recommended_id&&top.some(c=>c.id===ex.recommended_id)){top.forEach(c=>c.rec=c.id===ex.recommended_id);AI.sel=ex.recommended_id;}
+  }catch(e){toast('Showing the options without explanations: '+e.message,true);}
+  aiDraw();aiRender();$('#aiMore').hidden=false;$('#aiClear').hidden=false;
+  if(innerWidth<900)$('#aiCard').scrollIntoView({behavior:'smooth',block:'start'});
+ }catch(e){aiRender();toast(e.message,true);}
+ finally{AI.busy=false;busy(false);$('#aiGo').disabled=false;$('#aiMore').disabled=false;aiQuota();}
+}
+function aiUse(id){
+ const c=AI.cands.find(x=>x.id===id);if(!c)return;
+ S.wps=[c.coords[0],c.coords.at(-1)];S.legs=[{coords:c.coords,steps:c.steps,snapped:true}];
+ S.name=c.title||('AI route '+c.id);$('#name').value=S.name;
+ AI.layer.clearLayers();AI.cands=[];AI.sel=null;$('#aiMore').hidden=true;$('#aiClear').hidden=true;
+ commit();aiRender();map.fitBounds(line.getBounds(),{padding:[30,30]});toast('Route added. Edit it like any other route.');
+}
+$('#aiGo').onclick=()=>aiBuild(false);
+$('#aiMore').onclick=()=>aiBuild(true);
+$('#aiClear').onclick=()=>{AI.cands=[];AI.sel=null;AI.spec=null;AI.layer.clearLayers();$('#aiMore').hidden=true;$('#aiClear').hidden=true;aiRender();};
+$('#aiOut').addEventListener('click',e=>{const u=e.target.closest('[data-use]');if(u)return aiUse(u.dataset.use);const c=e.target.closest('.cand');if(c){AI.sel=c.dataset.id;aiDraw();aiRender();const cc=AI.cands.find(x=>x.id===AI.sel);if(cc)map.fitBounds(L.latLngBounds(cc.coords),{padding:[30,30]});}});
+$('#aiCode').onchange=()=>{try{localStorage.setItem('ts_code',aiCodeVal());}catch(e){}aiQuota();};
+async function summarizeViaWorker(brief,code){
+ const b=$('#bSum');b.disabled=true;b.textContent='Writing…';busy(true);$('#sum').innerHTML='<p class="empty">Claude is writing the summary and checking current conditions. This can take a minute.</p>';
+ try{const j=await aiPost('/v1/summary',{code,brief});$('#sum').innerHTML=md(j.text||'No text came back.');}
+ catch(e){$('#sum').innerHTML='';toast(e.message,true);}
+ finally{b.disabled=false;b.textContent='Write summary with Claude';busy(false);aiQuota();}
+}
+try{const c=localStorage.getItem('ts_code');if(c)$('#aiCode').value=c;}catch(e){}
+
+restore();setMode();showPMode();setUnits(S.units);commit();thFar();aiHint();aiQuota();if(!aiCodeVal())$('#aiCodeD').open=true;
 if(fullCoords().length>1)map.fitBounds(line.getBounds(),{padding:[30,30]});
 }
 </script>
