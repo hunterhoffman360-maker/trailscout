@@ -889,6 +889,7 @@ function aiRender(prog){
  if(sp.prefer_lit)h+='<p class="ainote w">Street lighting isn\'t in the map data TrailScout uses yet, so lit paths can\'t be checked.</p>';
  if(sp.avoid_places.length)h+=`<p class="ainote w">Avoiding specific places (${esc(sp.avoid_places.join(', '))}) isn't supported yet. Check the options on the map.</p>`;
  if(prog)h+=`<p class="aiprog">${esc(prog)}</p>`;
+ if(AI.cands.length&&sp.shape==='loop'&&AI.cands.every(c=>c.kind==='out_and_back'))h+='<p class="ainote w">No loop from here stayed on trails nearly as well, so these are out-and-backs on the trail. Add "must be a loop" to your description if you need one.</p>';
  if(AI.cands.length){
   h+=(AI.overview?`<p class="ainote s">${esc(AI.overview)}</p>`:'')+'<div class="cands">'+AI.cands.map(c=>{
    const st=[c.kind==='out_and_back'?'Out & back':c.kind==='loop'?'Loop':'One way',fmtD(c.distance_km*1000),fmtE(c.climb_m)+' climb',Math.round(c.trail_share*100)+'% trails & paths'];if(c.bike_lane_share>=0.05)st.push(Math.round(c.bike_lane_share*100)+'% street bike lanes');st.push(c.busy_crossings+' busy crossing'+(c.busy_crossings===1?'':'s'));
@@ -954,7 +955,7 @@ async function aiBuild(more){
   map.fitBounds(L.latLngBounds(top.flatMap(c=>c.coords)),{padding:[30,30]});
   try{
    const ex=await aiPost('/v1/explain',{code,request:AI.prompt,spec:sp,candidates:top.map(c=>({id:c.id,distance_km:c.distance_km,climb_m:c.climb_m,trail_share:c.trail_share,busy_road_share:c.busy_road_share,busy_crossings:c.busy_crossings,lit_share:null,named_ways:c.named_ways,highlights:[c.kind==='out_and_back'?'shape: out-and-back on the same path (offered because it stays on trails; the request shape was '+sp.shape+')':'shape: '+c.kind,'about '+(c.turns_per_km||0).toFixed(1)+' turns per km (fewer = simpler to follow)','trail_share counts only off-street trails and named paths, not sidewalks',Math.round((c.bike_lane_share||0)*100)+'% of the distance is painted bike lanes on streets (not trails)']}))});
-   AI.overview=aiUnits(ex.overview||'');(ex.candidates||[]).forEach(x=>{const c=top.find(t=>t.id===x.id);if(c){c.title=x.title;c.why=aiUnits(x.why);}});
+   AI.overview=aiUnits(ex.overview||'');(ex.candidates||[]).forEach(x=>{const c=top.find(t=>t.id===x.id);if(c){c.title=c.kind==='out_and_back'?String(x.title||'').replace(/\bloop\b/i,'out-and-back'):x.title;c.why=aiUnits(x.why);}});
    if(ex.recommended_id&&top.some(c=>c.id===ex.recommended_id)){top.forEach(c=>c.rec=c.id===ex.recommended_id);AI.sel=ex.recommended_id;}
   }catch(e){toast('Showing the options without explanations: '+e.message,true);}
   aiDraw();aiRender();$('#aiMore').hidden=false;$('#aiClear').hidden=false;
