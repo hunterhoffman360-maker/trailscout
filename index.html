@@ -899,8 +899,11 @@ function aiRender(prog){
 }
 function aiDraw(){
  AI.layer.clearLayers();
- AI.cands.forEach(c=>{const sel=AI.sel===c.id;L.polyline(c.coords,{color:'#fff',weight:sel?9:6,opacity:.85,interactive:false}).addTo(AI.layer);
-  L.polyline(c.coords,{color:c.color,weight:sel?6:4,opacity:sel||!AI.sel?.95:.45,bubblingMouseEvents:false}).on('click',()=>{AI.sel=c.id;aiDraw();aiRender();}).bindTooltip(c.title||'Option '+c.id,{sticky:true}).addTo(AI.layer);});
+ /* selected option is drawn last so shared stretches show its color on top */
+ const order=AI.cands.filter(c=>c.id!==AI.sel).concat(AI.cands.filter(c=>c.id===AI.sel));
+ order.forEach(c=>{const sel=AI.sel===c.id;
+  L.polyline(c.coords,{color:'#fff',weight:sel?10:6,opacity:sel?.95:.6,interactive:false}).addTo(AI.layer);
+  L.polyline(c.coords,{color:c.color,weight:sel?6:4,opacity:sel||!AI.sel?.95:.35,bubblingMouseEvents:false}).on('click',()=>{AI.sel=c.id;aiDraw();aiRender();}).bindTooltip(c.title||'Option '+c.id,{sticky:true}).addTo(AI.layer);});
 }
 async function aiBuild(more){
  if(AI.busy)return;
