@@ -56,6 +56,10 @@ button{cursor:pointer}
 .th-ic.osm{background:#fff;border-color:#1f4d36}.th-ic.osm svg{stroke:#1f4d36}
 .th-far .th-ic{display:none!important}
 .thp{display:grid;gap:3px;min-width:190px;font:14px/1.35 Barlow,system-ui,sans-serif;color:#18201c}.thp b{font-size:16px}.thp span,.thp small{color:#5b665e}.thp small{font-size:12px}.thp .btn{margin:6px 0 2px;justify-content:center}
+.wp{border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);cursor:grab}
+.wp-s{background:#1f4d36}.wp-e{background:#18201c}.wp-m{background:#e8632b}.wp-se{background:linear-gradient(135deg,#1f4d36 50%,#18201c 50%)}
+.wp-far .wp-m{display:none}
+.ts-handle{border-radius:50%;background:#fff;border:3px solid #e8632b;box-shadow:0 1px 5px rgba(0,0,0,.45);cursor:grab}
 .mtools{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:900;display:flex;gap:2px;padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,.18);opacity:.94;max-width:calc(100% - 20px)}
 .mtools button{display:flex;align-items:center;gap:5px;border:0;background:transparent;border-radius:999px;padding:0 11px;min-height:38px;font-size:14px;font-weight:500;white-space:nowrap;transition:background .15s,opacity .15s}
 .mtools button:hover:not(:disabled){background:var(--chip)}
@@ -279,8 +283,9 @@ Object.entries(bases).forEach(([n,l])=>{
 map.on('baselayerchange',e=>{curBase=e.name;});
 setTimeout(showTbn,10000);
 $('#tbnX').onclick=()=>{$('#tbn').hidden=true;};
-const casing=L.polyline([],{color:'#fff',weight:8,opacity:.8}).addTo(map);
-const line=L.polyline([],{color:'#e8632b',weight:5,opacity:.95}).addTo(map);
+const casing=L.polyline([],{color:'#fff',weight:8,opacity:.8,interactive:false}).addTo(map);
+const line=L.polyline([],{color:'#e8632b',weight:5,opacity:.95,interactive:false}).addTo(map);
+const hitLine=L.polyline([],{color:'#000',weight:22,opacity:0,bubblingMouseEvents:false}).addTo(map);
 const wpL=L.layerGroup().addTo(map),poiL=L.layerGroup().addTo(map);
 const hov=L.circleMarker([0,0],{radius:7,color:'#fff',weight:3,fillColor:'#1f4d36',fillOpacity:1});
 let popupOpen=false,swallowClick=false;
@@ -321,7 +326,7 @@ function addTH(lat,lon,name,trail,osm){
  m.addTo(thL);return m;
 }
 TH.forEach(t=>addTH(t[2],t[3],t[1],t[0],false));
-const thFar=()=>$('#map').classList.toggle('th-far',map.getZoom()<8);map.on('zoomend',thFar);
+const thFar=()=>{$('#map').classList.toggle('th-far',map.getZoom()<8);$('#map').classList.toggle('wp-far',map.getZoom()<12);};map.on('zoomend',thFar);
 const thCells=new Set(),thSeen=new Set(),thQueue=[];let thBusy=false,thT=null;
 const cellKey=c=>c[0].toFixed(2)+','+c[1].toFixed(2);
 function thLoadView(){
@@ -353,37 +358,123 @@ map.on('moveend',()=>{clearTimeout(thT);thT=setTimeout(thLoadView,700);});
 map.on('overlayadd',e=>{if(e.layer===thL)thLoadView();});
 
 /* ---------- routing ---------- */
-async function routeLeg(a,b){
- if(S.mode==='snap'){
+async function routeLeg(a,b,mode){
+ mode=mode||S.mode;
+ if(mode==='snap'){
   try{
    const u=`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson&steps=true`;
    const r=await fetchT(u,{},25000);if(!r.ok)throw new Error('HTTP '+r.status);
    const j=await r.json();if(j.code!=='Ok'||!j.routes||!j.routes.length)throw new Error(j.code||'no route');
    const rt=j.routes[0],steps=[];
    rt.legs.forEach(l=>l.steps.forEach(s=>{if(s.distance>0)steps.push({name:s.name||s.ref||'',dist:s.distance});}));
-   return {coords:rt.geometry.coordinates.map(c=>[c[1],c[0]]),steps,snapped:true};
+   return {coords:rt.geometry.coordinates.map(c=>[c[1],c[0]]),steps,snapped:true,engine:'osrm'};
   }catch(e){
    try{
     const u2=`https://brouter.de/brouter?lonlats=${a[1]},${a[0]}|${b[1]},${b[0]}&profile=trekking&alternativeidx=0&format=geojson`;
     const r2=await fetchT(u2,{},25000);if(!r2.ok)throw new Error('HTTP '+r2.status);
     const g=await r2.json();const cs=g.features[0].geometry.coordinates.map(c=>[c[1],c[0]]);
-    return {coords:cs,steps:[{name:'',dist:cumDist(cs).at(-1)}],snapped:true};
+    return {coords:cs,steps:[{name:'',dist:cumDist(cs).at(-1)}],snapped:true,engine:'osrm'};
    }catch(e2){toast("Couldn't snap that leg to paths ("+e.message+"). Drew a straight line instead.",true);}
   }
  }
- return {coords:[a,b],steps:[{name:'',dist:hav(a,b)}],snapped:false};
+ return {coords:[a,b],steps:[{name:'',dist:hav(a,b)}],snapped:false,engine:'free'};
 }
 let chain=Promise.resolve();
 function addPoint(p){chain=chain.then(async()=>{
+ snapHist();
  if(!S.wps.length){S.wps.push(p);commit();return;}
  busy(true);const leg=await routeLeg(S.wps[S.wps.length-1],p);busy(false);
  S.wps.push(p);S.legs.push(leg);commit();
 });}
-const revLeg=l=>({coords:l.coords.slice().reverse(),steps:l.steps.slice().reverse(),snapped:l.snapped});
-function undo(){if(!S.wps.length)return;S.wps.pop();if(S.legs.length&&S.legs.length>=S.wps.length)S.legs.pop();commit();}
-function outBack(){if(!S.legs.length)return toast('Draw at least two points first.');const back=S.legs.slice().reverse().map(revLeg);S.wps.push(...S.wps.slice(0,-1).reverse());S.legs.push(...back);commit();toast('Added the return leg.');}
-function reverseRoute(){S.wps.reverse();S.legs=S.legs.slice().reverse().map(revLeg);commit();}
-function clearAll(){S.wps=[];S.legs=[];S.name='';$('#name').value='';S.places={start:'',end:''};commit();}
+const revLeg=l=>({...l,coords:l.coords.slice().reverse(),steps:l.steps.slice().reverse()});
+/* ---------- editing: full undo, drag points, drag the line, remove points ---------- */
+const HIST=[];
+function snapHist(){HIST.push({wps:S.wps.slice(),legs:S.legs.slice(),name:S.name});if(HIST.length>60)HIST.shift();}
+function undo(){
+ if(HIST.length){const h=HIST.pop();S.wps=h.wps;S.legs=h.legs;S.name=h.name||'';$('#name').value=S.name;commit();return;}
+ if(!S.wps.length)return;S.wps.pop();if(S.legs.length&&S.legs.length>=S.wps.length)S.legs.pop();commit();
+}
+/* re-route a stretch the same way the original stretch was routed (AI legs keep their trail-preferring settings) */
+async function reroute(a,b,t){
+ if(t&&t.vc){try{const r=await vRouteVC([a,b],t.vc);return {coords:r.coords,steps:r.steps,snapped:true,engine:'valhalla',vc:t.vc};}catch(e){console.warn('AI-style reroute failed, using bike router',e);}}
+ return routeLeg(a,b,t&&t.engine==='free'?'free':'snap');
+}
+let busyEdit=false;
+function insertPoint(i,p){chain=chain.then(async()=>{
+ if(i<0||i>=S.legs.length)return;busyEdit=true;busy(true);
+ try{const a=S.wps[i],b=S.wps[i+1],t=S.legs[i];const [l1,l2]=await Promise.all([reroute(a,p,t),reroute(p,b,t)]);snapHist();S.wps.splice(i+1,0,p);S.legs.splice(i,1,l1,l2);}
+ catch(e){toast("Couldn't reroute that stretch.",true);}
+ busyEdit=false;busy(false);commit();
+});}
+function moveWaypoint(k,p,alsoLast){chain=chain.then(async()=>{
+ busyEdit=true;busy(true);
+ try{
+  const last=S.wps.length-1,ks=alsoLast&&last>0?[k,last]:[k],wps=S.wps.slice(),legs=S.legs.slice();
+  ks.forEach(x=>wps[x]=p);
+  const jobs=[];new Set(ks.flatMap(x=>[x-1,x]).filter(j=>j>=0&&j<legs.length)).forEach(j=>jobs.push(reroute(wps[j],wps[j+1],legs[j]).then(l=>{legs[j]=l;})));
+  await Promise.all(jobs);snapHist();S.wps=wps;S.legs=legs;
+ }catch(e){toast("Couldn't reroute around that point.",true);}
+ busyEdit=false;busy(false);commit();
+});}
+function removeWaypoint(k){chain=chain.then(async()=>{
+ map.closePopup();
+ const n=S.wps.length;if(k<0||k>=n)return;
+ if(n<=2){snapHist();S.wps=n===2?[S.wps[1-k]]:[];S.legs=[];commit();return;}
+ if(k===0){snapHist();S.wps=S.wps.slice(1);S.legs=S.legs.slice(1);commit();return;}
+ if(k===n-1){snapHist();S.wps=S.wps.slice(0,-1);S.legs=S.legs.slice(0,-1);commit();return;}
+ busyEdit=true;busy(true);
+ try{const l=await reroute(S.wps[k-1],S.wps[k+1],S.legs[k-1]);snapHist();const w=S.wps.slice(),g=S.legs.slice();w.splice(k,1);g.splice(k-1,2,l);S.wps=w;S.legs=g;}
+ catch(e){toast("Couldn't reconnect the route.",true);}
+ busyEdit=false;busy(false);commit();
+});}
+/* the reshape handle: hover (or tap) the route, then drag the white dot */
+const handle=L.marker([0,0],{icon:L.divIcon({className:'ts-handle',iconSize:[22,22],iconAnchor:[11,11]}),draggable:true,zIndexOffset:1000,keyboard:false,title:'Drag to reshape the route'});
+const ghost=L.polyline([],{color:'#e8632b',weight:4,dashArray:'6 8',opacity:.9,interactive:false});
+let handleLeg=-1,handleTimer=null,handleDragging=false,editTip=false;
+function locateOnRoute(ll){
+ let best={d:Infinity,leg:-1,p:null};const cos=Math.cos(ll[0]*Math.PI/180),px=ll[1]*cos,py=ll[0];
+ S.legs.forEach((l,li)=>{const c=l.coords;for(let i=1;i<c.length;i++){const ax=c[i-1][1]*cos,ay=c[i-1][0],bx=c[i][1]*cos,by=c[i][0],dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy;let t=L2?((px-ax)*dx+(py-ay)*dy)/L2:0;t=Math.max(0,Math.min(1,t));const qx=ax+t*dx,qy=ay+t*dy,d=(px-qx)**2+(py-qy)**2;if(d<best.d)best={d,leg:li,p:[qy,qx/cos]};}});
+ return best;
+}
+function hideHandleSoon(ms){clearTimeout(handleTimer);handleTimer=setTimeout(()=>{if(!handleDragging&&map.hasLayer(handle))map.removeLayer(handle);},ms);}
+function showHandle(ll,ms){const loc=locateOnRoute(ll);if(loc.leg<0)return;handleLeg=loc.leg;handle.setLatLng(loc.p);if(!map.hasLayer(handle))handle.addTo(map);hideHandleSoon(ms);}
+hitLine.on('mousemove',e=>{if(!handleDragging&&!busyEdit)showHandle([e.latlng.lat,e.latlng.lng],1500);});
+hitLine.on('click',e=>{if(busyEdit)return;showHandle([e.latlng.lat,e.latlng.lng],8000);if(!editTip){editTip=true;toast('Drag the white dot to reshape the route.');}});
+handle.on('mouseover',()=>clearTimeout(handleTimer));
+handle.on('mouseout',()=>hideHandleSoon(1200));
+handle.on('dragstart',()=>{handleDragging=true;clearTimeout(handleTimer);const i=handleLeg;ghost.setLatLngs([S.wps[i],handle.getLatLng(),S.wps[i+1]]).addTo(map);});
+handle.on('drag',()=>{const i=handleLeg;ghost.setLatLngs([S.wps[i],handle.getLatLng(),S.wps[i+1]]);});
+handle.on('dragend',()=>{handleDragging=false;map.removeLayer(ghost);map.removeLayer(handle);const ll=handle.getLatLng();insertPoint(handleLeg,[ll.lat,ll.lng]);});
+/* turn one long path (AI route, GPX) into editable stretches: points at turns, plus every ~1 km on long straights */
+function dpIdx(cs,tol){
+ const keep=new Uint8Array(cs.length);keep[0]=keep[cs.length-1]=1;const cos=Math.cos(cs[0][0]*Math.PI/180),X=c=>c[1]*cos*111195,Y=c=>c[0]*111195,stack=[[0,cs.length-1]];
+ while(stack.length){const [a,b]=stack.pop();if(b-a<2)continue;let md=0,mi=-1;const ax=X(cs[a]),ay=Y(cs[a]),bx=X(cs[b]),by=Y(cs[b]),dx=bx-ax,dy=by-ay,L2=Math.hypot(dx,dy)||1;
+  for(let i=a+1;i<b;i++){const d=Math.abs(dy*X(cs[i])-dx*Y(cs[i])+bx*ay-by*ax)/L2;if(d>md){md=d;mi=i;}}
+  if(md>tol&&mi>0){keep[mi]=1;stack.push([a,mi],[mi,b]);}}
+ const out=[];keep.forEach((k,i)=>{if(k)out.push(i);});return out;
+}
+function shapeIdx(cs){
+ if(cs.length<3)return [0,cs.length-1];
+ const cd=cumDist(cs),v=dpIdx(cs,15),turns=[0];
+ for(let n=1;n<v.length-1;n++){const i=v[n];let t=Math.abs(bearing(cs[v[n-1]],cs[i])-bearing(cs[i],cs[v[n+1]]));if(t>180)t=360-t;if(t>35&&cd[i]-cd[turns.at(-1)]>=250)turns.push(i);}
+ if(cd.at(-1)-cd[turns.at(-1)]<150&&turns.length>1)turns.pop();turns.push(cs.length-1);
+ const out=[0];
+ for(let n=1;n<turns.length;n++){const a=turns[n-1],b=turns[n],gap=cd[b]-cd[a];
+  if(gap>1500){const parts=Math.ceil(gap/1000);let j=a;for(let q=1;q<parts;q++){const target=cd[a]+gap*q/parts;while(j<b&&cd[j]<target)j++;if(j>out.at(-1)&&j<b)out.push(j);}}
+  out.push(b);}
+ return out;
+}
+function splitIntoLegs(cs,steps,idx,t){
+ const cd=cumDist(cs),legs=[];let si=0,carry=steps.length?{...steps[0]}:null;
+ for(let k=0;k<idx.length-1;k++){const a=idx[k],b=idx[k+1],len=cd[b]-cd[a],st=[];let need=len;
+  while(need>0.5&&carry){const take=Math.min(carry.dist,need);if(take>0)st.push({name:carry.name,dist:take});carry.dist-=take;need-=take;if(carry.dist<=0.5){si++;carry=si<steps.length?{...steps[si]}:null;}}
+  if(!st.length)st.push({name:'',dist:len});
+  legs.push({coords:cs.slice(a,b+1),steps:st,...t});}
+ return legs;
+}
+function outBack(){if(!S.legs.length)return toast('Draw at least two points first.');snapHist();const back=S.legs.slice().reverse().map(revLeg);S.wps.push(...S.wps.slice(0,-1).reverse());S.legs.push(...back);commit();toast('Added the return leg.');}
+function reverseRoute(){snapHist();S.wps=S.wps.slice().reverse();S.legs=S.legs.slice().reverse().map(revLeg);commit();}
+function clearAll(){if(S.wps.length)snapHist();S.wps=[];S.legs=[];S.name='';$('#name').value='';S.places={start:'',end:''};commit();}
 
 /* ---------- commit & render ---------- */
 function commit(){
@@ -396,13 +487,19 @@ function commit(){
  drawProfile();renderClimbs();clearTimeout(elevTimer);elevTimer=setTimeout(loadElev,700);
 }
 function drawRoute(){
- const cs=fullCoords();line.setLatLngs(cs);casing.setLatLngs(cs);wpL.clearLayers();poiL.clearLayers();map.removeLayer(hov);
+ const cs=fullCoords();line.setLatLngs(cs);casing.setLatLngs(cs);hitLine.setLatLngs(S.legs.length?cs:[]);wpL.clearLayers();poiL.clearLayers();map.removeLayer(hov);
+ const n=S.wps.length,loop=n>2&&hav(S.wps[0],S.wps[n-1])<3;
  S.wps.forEach((p,i)=>{
-  const end=i===S.wps.length-1&&i>0,start=i===0;
-  L.circleMarker(p,{bubblingMouseEvents:false,radius:start||end?8:5,color:'#fff',weight:2,fillColor:start?'#1f4d36':end?'#18201c':'#e8632b',fillOpacity:1}).bindTooltip(start?'Start':end?'Finish':'Point '+(i+1)).addTo(wpL);
+  if(loop&&i===n-1)return; /* start and finish share one dot on loops and out-and-backs */
+  const start=i===0,end=i===n-1&&i>0,both=start&&loop,cls=both?'wp-se':start?'wp-s':end?'wp-e':'wp-m',big=start||end;
+  const label=both?'Start & finish':start?'Start':end?'Finish':'Route point';
+  const m=L.marker(p,{draggable:true,keyboard:false,riseOnHover:true,zIndexOffset:big?500:0,title:label,icon:L.divIcon({className:'wp '+cls,iconSize:big?[18,18]:[12,12],iconAnchor:big?[9,9]:[6,6]})});
+  m.on('dragend',()=>{const ll=m.getLatLng();moveWaypoint(i,[ll.lat,ll.lng],both);});
+  m.bindPopup(()=>{const d=document.createElement('div');d.className='thp';d.innerHTML=`<b>${label}</b><span>Drag the dot to move it.</span><button class="btn">Remove this point</button>`;d.querySelector('button').onclick=()=>removeWaypoint(i);return d;});
+  m.addTo(wpL);
  });
- $('#bUndo').disabled=!S.wps.length;if(typeof aiHint==='function')aiHint();$('#bClear').disabled=!S.wps.length;$('#bBack').disabled=!S.legs.length;$('#bRev').disabled=!S.legs.length;
- $('#hint').textContent=!S.wps.length?'Tap the map to set a start point, then keep tapping to add points. Each new point is routed along bike paths and roads.':'Keep tapping to extend the route. Use Out & back to ride home the same way.';
+ $('#bUndo').disabled=!S.wps.length&&!HIST.length;if(typeof aiHint==='function')aiHint();$('#bClear').disabled=!S.wps.length;$('#bBack').disabled=!S.legs.length;$('#bRev').disabled=!S.legs.length;
+ $('#hint').textContent=!S.wps.length?'Tap the map to set a start point, then keep tapping to add points. Each new point is routed along bike paths and roads.':'Tap to extend the route. Drag the route or any dot to reshape it; tap a dot to remove it.';
 }
 function paceSec(){return (parseInt($('#pMin').value,10)||0)*60+(parseInt($('#pSec').value,10)||0);}
 function setPace(sec){sec=Math.max(60,Math.round(sec));$('#pMin').value=Math.floor(sec/60);$('#pSec').value=String(sec%60).padStart(2,'0');}
@@ -653,7 +750,7 @@ function importGPX(text,fname){
  const cs=pts.map(p=>[+p.getAttribute('lat'),+p.getAttribute('lon')]).filter(c=>isFinite(c[0])&&isFinite(c[1]));
  if(cs.length<2)return toast('No track points found in that file.',true);
  const nm=(doc.getElementsByTagName('name')[0]?.textContent||fname.replace(/\.gpx$/i,'')).trim();
- S.wps=[cs[0],cs.at(-1)];S.legs=[{coords:cs,steps:[{name:'',dist:cumDist(cs).at(-1)}],snapped:false}];S.name=nm;$('#name').value=nm;
+ snapHist();const idx=shapeIdx(cs);S.wps=idx.map(i=>cs[i]);S.legs=splitIntoLegs(cs,[{name:'',dist:cumDist(cs).at(-1)}],idx,{snapped:false,engine:'osrm'});S.name=nm;$('#name').value=nm;
  commit();map.fitBounds(line.getBounds(),{padding:[30,30]});toast('Imported '+nm);
 }
 function exportGPX(){
@@ -793,8 +890,9 @@ function aiCosting(sp,seek){
  if(sp.activity==='bike')return {costing:'bicycle',costing_options:{bicycle:{bicycle_type:sp.surface==='paved'?'Road':'Hybrid',use_roads:+(0.5-0.45*pref).toFixed(2),use_hills:hills,avoid_bad_surfaces:sp.surface==='paved'?0.9:sp.surface==='unpaved_ok'?0.1:0.4}}};
  return {costing:'pedestrian',costing_options:{pedestrian:{use_hills:hills,walkway_factor:+(1-0.5*pref).toFixed(2)}}};
 }
-async function vRoute(pts,sp,seek){
- const mk=t=>({locations:pts.map((p,i)=>({lat:+p[0].toFixed(6),lon:+p[1].toFixed(6),type:(i===0||i===pts.length-1)?'break':t})),...aiCosting(sp,seek),units:'kilometers',directions_options:{units:'kilometers'}});
+async function vRoute(pts,sp,seek){return vRouteVC(pts,aiCosting(sp,seek));}
+async function vRouteVC(pts,vc){
+ const mk=t=>({locations:pts.map((p,i)=>({lat:+p[0].toFixed(6),lon:+p[1].toFixed(6),type:(i===0||i===pts.length-1)?'break':t})),...vc,units:'kilometers',directions_options:{units:'kilometers'}});
  let r=await fetchT(VAL+'/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mk('through'))},30000),j=await r.json();
  if(!r.ok){r=await fetchT(VAL+'/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mk('via'))},30000);j=await r.json();if(!r.ok)throw new Error(j.error||('routing '+r.status));}
  const coords=j.trip.legs.flatMap((l,k)=>{const d=decode6(l.shape);return k?d.slice(1):d;});
@@ -833,7 +931,7 @@ async function aiOutBack(sp,S0,brg,seek){
  const coords=out.concat(out.slice(0,-1).reverse());
  const [stats,climb]=await Promise.all([vTrace(out,sp,seek).catch(()=>({trail_share:0,bike_lane_share:0,busy_road_share:0,busy_crossings:0,named_ways:[]})),climbOf(coords).catch(()=>0)]);
  stats.busy_crossings*=2;
- return {kind:'out_and_back',turns_per_km:steps.length/Math.max(0.5,half/1000),coords,steps:steps.concat(steps.slice().reverse()),distance_km:+(cumDist(coords).at(-1)/1000).toFixed(2),climb_m:Math.round(climb),...stats};
+ return {vc:aiCosting(sp,seek),kind:'out_and_back',turns_per_km:steps.length/Math.max(0.5,half/1000),coords,steps:steps.concat(steps.slice().reverse()),distance_km:+(cumDist(coords).at(-1)/1000).toFixed(2),climb_m:Math.round(climb),...stats};
 }
 async function aiOne(sp,S0,brg,i,incl,dest,seek){
  if(sp.shape==='out_and_back'&&!incl){const c=await aiOutBack(sp,S0,brg,seek);c.id='ABCD'[i%4];return c;}
@@ -852,7 +950,7 @@ async function aiOne(sp,S0,brg,i,incl,dest,seek){
  if(sp.shape==='out_and_back'){coords=coords.concat(coords.slice(0,-1).reverse());steps=steps.concat(steps.slice().reverse());}
  const [stats,climb]=await Promise.all([vTrace(leg.coords,sp,seek).catch(()=>({trail_share:0,bike_lane_share:0,busy_road_share:0,busy_crossings:0,named_ways:[]})),climbOf(coords).catch(()=>0)]);
  if(sp.shape==='out_and_back')stats.busy_crossings*=2;
- return {id:'ABCD'[i],kind:sp.shape,turns_per_km:leg.steps.length/Math.max(0.5,leg.km),coords,steps,distance_km:+kmOf(leg).toFixed(2),climb_m:Math.round(climb),...stats};
+ return {id:'ABCD'[i],vc:aiCosting(sp,seek),kind:sp.shape,turns_per_km:leg.steps.length/Math.max(0.5,leg.km),coords,steps,distance_km:+kmOf(leg).toFixed(2),climb_m:Math.round(climb),...stats};
 }
 function aiOverlap(a,b){
  const st=Math.max(1,Math.floor(b.length/40)),samp=b.filter((x,i)=>i%st===0),st2=Math.max(1,Math.floor(a.length/600)),ref=a.filter((x,i)=>i%st2===0);
@@ -968,10 +1066,10 @@ async function aiBuild(more){
 }
 function aiUse(id){
  const c=AI.cands.find(x=>x.id===id);if(!c)return;
- S.wps=[c.coords[0],c.coords.at(-1)];S.legs=[{coords:c.coords,steps:c.steps,snapped:true}];
+ snapHist();const idx=shapeIdx(c.coords);S.wps=idx.map(i=>c.coords[i]);S.legs=splitIntoLegs(c.coords,c.steps,idx,{snapped:true,engine:'valhalla',vc:c.vc});
  S.name=c.title||('AI route '+c.id);$('#name').value=S.name;
  AI.layer.clearLayers();AI.cands=[];AI.sel=null;$('#aiMore').hidden=true;$('#aiClear').hidden=true;
- commit();aiRender();map.fitBounds(line.getBounds(),{padding:[30,30]});toast('Route added. Edit it like any other route.');
+ commit();aiRender();map.fitBounds(line.getBounds(),{padding:[30,30]});toast('Route added. Drag the route or its dots to fine-tune it.');
 }
 $('#aiGo').onclick=()=>aiBuild(false);
 $('#aiMore').onclick=()=>aiBuild(true);
