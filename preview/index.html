@@ -58,6 +58,7 @@ button{cursor:pointer}
 .thp{display:grid;gap:3px;min-width:190px;font:14px/1.35 Barlow,system-ui,sans-serif;color:#18201c}.thp b{font-size:16px}.thp span,.thp small{color:#5b665e}.thp small{font-size:12px}.thp .btn{margin:6px 0 2px;justify-content:center}
 .wp{border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);cursor:grab}
 .wp-s{background:#1f4d36}.wp-e{background:#18201c}.wp-m{background:#e8632b}.wp-se{background:linear-gradient(135deg,#1f4d36 50%,#18201c 50%)}
+.wp-t{background:#fff;border-color:#e8632b;border-width:3px}
 .wp-far .wp-m{display:none}
 .ts-handle{border-radius:50%;background:#fff;border:3px solid #e8632b;box-shadow:0 1px 5px rgba(0,0,0,.45);cursor:grab}
 .mtools{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:900;display:flex;gap:2px;padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,.18);opacity:.94;max-width:calc(100% - 20px)}
@@ -475,27 +476,51 @@ function splitLegAt(leg,g){
  for(let i=1;i<cs.length;i++){const ax=cs[i-1][1]*cos,ay=cs[i-1][0],bx=cs[i][1]*cos,by=cs[i][0],dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy;let t=L2?((g[1]*cos-ax)*dx+(g[0]-ay)*dy)/L2:0;t=Math.max(0,Math.min(1,t));const d=(g[1]*cos-ax-t*dx)**2+(g[0]-ay-t*dy)**2;if(d<best){best=d;sg=cd[i-1]+t*(cd[i]-cd[i-1]);}}
  return [joinPieces([legSlice(leg,0,sg)],leg),joinPieces([legSlice(leg,sg,Infinity)],leg)];
 }
-function insertPoint(i,p,g){chain=chain.then(async()=>{
- if(i<0||i>=S.legs.length)return;busyEdit=true;busy(true);
- try{const leg=S.legs[i];let r;
-  if(isFree(leg)){const [l1,l2]=await Promise.all([reroute(S.wps[i],p,leg),reroute(p,S.wps[i+1],leg)]);r={L1:l1,L2:l2,snap:p};}
-  else{const [a,b]=splitLegAt(leg,g||p);r=await splice(a,b,p);}
-  snapHist();const w=S.wps.slice(),l=S.legs.slice();w.splice(i+1,0,r.snap);l.splice(i,1,r.L1,r.L2);S.wps=w;S.legs=l;}
- catch(e){console.warn(e);toast("Couldn't reroute that stretch.",true);}
- busyEdit=false;busy(false);commit();
-});}
-function moveWaypoint(k,p,alsoLast){chain=chain.then(async()=>{
- const n=S.wps.length;if(!S.legs.length){snapHist();S.wps=[p];commit();return;}
- busyEdit=true;busy(true);
+/* out-and-back: the second half is the first half reversed, so edits go to the outbound half and are mirrored */
+const same2=(a,b)=>Math.abs(a[0]-b[0])<1e-7&&Math.abs(a[1]-b[1])<1e-7;
+function obTurn(wps=S.wps,legs=S.legs){
+ const n=wps.length;if(n<3||n%2===0||legs.length!==n-1)return -1;const m=(n-1)/2;
+ for(let i=0;i<m;i++)if(hav(wps[i],wps[n-1-i])>1)return -1;
+ for(let j=0;j<m;j++){const a=legs[j].coords,b=legs[2*m-1-j].coords,h=a.length>>1;if(a.length!==b.length||!same2(a[0],b.at(-1))||!same2(a.at(-1),b[0])||!same2(a[h],b[b.length-1-h]))return -1;}
+ return m;
+}
+function mirrorOB(w,l){return {wps:w.concat(w.slice(0,-1).reverse()),legs:l.concat(l.slice().reverse().map(revLeg))};}
+async function coreInsert(R,i,p,g){
+ const leg=R.legs[i];if(!leg)throw new Error('no leg');let r;
+ if(isFree(leg)){const [l1,l2]=await Promise.all([reroute(R.wps[i],p,leg),reroute(p,R.wps[i+1],leg)]);r={L1:l1,L2:l2,snap:p};}
+ else{const [a,b]=splitLegAt(leg,g||p);r=await splice(a,b,p);}
+ const w=R.wps.slice(),l=R.legs.slice();w.splice(i+1,0,r.snap);l.splice(i,1,r.L1,r.L2);return {wps:w,legs:l};
+}
+async function coreMove(R,k,p,loopBoth){
+ const n=R.wps.length;if(!R.legs.length)return {wps:[p],legs:[]};
+ const loop=loopBoth&&n>2,before=loop?R.legs.at(-1):(k>0?R.legs[k-1]:null),after=loop?R.legs[0]:(k<R.legs.length?R.legs[k]:null);
+ const r=await splice(before,after,p),w=R.wps.slice(),l=R.legs.slice();
+ if(loop){l[l.length-1]=r.L1;l[0]=r.L2;w[0]=w[n-1]=r.snap;}
+ else{if(r.L1)l[k-1]=r.L1;if(r.L2)l[k]=r.L2;w[k]=r.snap;}
+ return {wps:w,legs:l};
+}
+async function coreRemove(R,k){
+ const n=R.wps.length;
+ if(n<=2)return {wps:n===2?[R.wps[1-k]]:[],legs:[]};
+ if(k===0)return {wps:R.wps.slice(1),legs:R.legs.slice(1)};
+ if(k===n-1)return {wps:R.wps.slice(0,-1),legs:R.legs.slice(0,-1)};
+ let l;try{l=await bridge(R.legs[k-1],R.legs[k]);}catch(e){l=await reroute(R.wps[k-1],R.wps[k+1],R.legs[k-1]);}
+ const w=R.wps.slice(),g=R.legs.slice();w.splice(k,1);g.splice(k-1,2,l);return {wps:w,legs:g};
+}
+function runEdit(fn,errMsg){chain=chain.then(async()=>{
+ map.closePopup();busyEdit=true;busy(true);
  try{
-  const loop=alsoLast&&n>2,before=loop?S.legs.at(-1):(k>0?S.legs[k-1]:null),after=loop?S.legs[0]:(k<S.legs.length?S.legs[k]:null);
-  const r=await splice(before,after,p),w=S.wps.slice(),l=S.legs.slice();
-  if(loop){l[l.length-1]=r.L1;l[0]=r.L2;w[0]=w[n-1]=r.snap;}
-  else{if(r.L1)l[k-1]=r.L1;if(r.L2)l[k]=r.L2;w[k]=r.snap;}
-  snapHist();S.wps=w;S.legs=l;
- }catch(e){console.warn(e);toast("Couldn't reroute around that point.",true);}
+  const m=obTurn();let R;
+  if(m>0){const r=await fn({wps:S.wps.slice(0,m+1),legs:S.legs.slice(0,m)},m);R=r.legs.length?mirrorOB(r.wps,r.legs):r;}
+  else R=await fn({wps:S.wps,legs:S.legs},-1);
+  snapHist();S.wps=R.wps;S.legs=R.legs;
+ }catch(e){console.warn(e);toast(errMsg,true);}
  busyEdit=false;busy(false);commit();
 });}
+const obIdx=(k,m)=>m>0&&k>m?2*m-k:k;
+function insertPoint(i,p,g){runEdit((R,m)=>coreInsert(R,m>0&&i>=m?2*m-1-i:i,p,g),"Couldn't reroute that stretch.");}
+function moveWaypoint(k,p,alsoLast){runEdit((R,m)=>coreMove(R,obIdx(k,m),p,m>0?false:alsoLast),"Couldn't reroute around that point.");}
+function removeWaypoint(k){runEdit((R,m)=>coreRemove(R,obIdx(k,m)),"Couldn't reconnect the route.");}
 /* removing a point: find the shortest way to bridge the gap, again keeping as much of the route as possible */
 async function bridge(before,after){
  if(isFree(before)||isFree(after))return reroute(before.coords[0],after.coords.at(-1),before);
@@ -508,18 +533,6 @@ async function bridge(before,after){
  const mid=sameSpot?{coords:[],steps:[]}:(await vLegs([A.c,B.c],vc))[0];
  return joinPieces([legSlice(before,0,A.s),mid,legSlice(after,B.s,Infinity)],before);
 }
-function removeWaypoint(k){chain=chain.then(async()=>{
- map.closePopup();
- const n=S.wps.length;if(k<0||k>=n)return;
- if(n<=2){snapHist();S.wps=n===2?[S.wps[1-k]]:[];S.legs=[];commit();return;}
- if(k===0){snapHist();S.wps=S.wps.slice(1);S.legs=S.legs.slice(1);commit();return;}
- if(k===n-1){snapHist();S.wps=S.wps.slice(0,-1);S.legs=S.legs.slice(0,-1);commit();return;}
- busyEdit=true;busy(true);
- try{let l;try{l=await bridge(S.legs[k-1],S.legs[k]);}catch(e){l=await reroute(S.wps[k-1],S.wps[k+1],S.legs[k-1]);}
-  snapHist();const w=S.wps.slice(),g=S.legs.slice();w.splice(k,1);g.splice(k-1,2,l);S.wps=w;S.legs=g;}
- catch(e){toast("Couldn't reconnect the route.",true);}
- busyEdit=false;busy(false);commit();
-});}
 /* the reshape handle: hover (or tap) the route, then drag the white dot */
 const handle=L.marker([0,0],{icon:L.divIcon({className:'ts-handle',iconSize:[22,22],iconAnchor:[11,11]}),draggable:true,zIndexOffset:1000,keyboard:false,title:'Drag to reshape the route'});
 const ghost=L.polyline([],{color:'#e8632b',weight:4,dashArray:'6 8',opacity:.9,interactive:false});
@@ -581,18 +594,19 @@ function commit(){
 }
 function drawRoute(){
  const cs=fullCoords();line.setLatLngs(cs);casing.setLatLngs(cs);hitLine.setLatLngs(S.legs.length?cs:[]);wpL.clearLayers();poiL.clearLayers();map.removeLayer(hov);
- const n=S.wps.length,loop=n>2&&hav(S.wps[0],S.wps[n-1])<3;
+ const n=S.wps.length,loop=n>2&&hav(S.wps[0],S.wps[n-1])<3,obm=obTurn();
  S.wps.forEach((p,i)=>{
   if(loop&&i===n-1)return; /* start and finish share one dot on loops and out-and-backs */
-  const start=i===0,end=i===n-1&&i>0,both=start&&loop,cls=both?'wp-se':start?'wp-s':end?'wp-e':'wp-m',big=start||end;
-  const label=both?'Start & finish':start?'Start':end?'Finish':'Route point';
+  if(obm>0&&i>obm)return; /* the return leg mirrors the outbound dots */
+  const turn=obm>0&&i===obm,start=i===0,end=i===n-1&&i>0,both=start&&loop,cls=both?'wp-se':start?'wp-s':end?'wp-e':turn?'wp-t':'wp-m',big=start||end||turn;
+  const label=both?'Start & finish':start?'Start':end?'Finish':turn?'Turnaround':'Route point';
   const m=L.marker(p,{draggable:true,keyboard:false,riseOnHover:true,zIndexOffset:big?500:0,title:label,icon:L.divIcon({className:'wp '+cls,iconSize:big?[18,18]:[12,12],iconAnchor:big?[9,9]:[6,6]})});
   m.on('dragend',()=>{const ll=m.getLatLng();moveWaypoint(i,[ll.lat,ll.lng],both);});
   m.bindPopup(()=>{const d=document.createElement('div');d.className='thp';d.innerHTML=`<b>${label}</b><span>Drag the dot to move it.</span><button class="btn">Remove this point</button>`;d.querySelector('button').onclick=()=>removeWaypoint(i);return d;});
   m.addTo(wpL);
  });
  $('#bUndo').disabled=!S.wps.length&&!HIST.length;if(typeof aiHint==='function')aiHint();$('#bClear').disabled=!S.wps.length;$('#bBack').disabled=!S.legs.length;$('#bRev').disabled=!S.legs.length;
- $('#hint').textContent=!S.wps.length?'Tap the map to set a start point, then keep tapping to add points. Each new point is routed along bike paths and roads.':'Tap to extend the route. Drag the route or any dot to reshape it; tap a dot to remove it.';
+ $('#hint').textContent=!S.wps.length?'Tap the map to set a start point, then keep tapping to add points. Each new point is routed along bike paths and roads.':obTurn()>0?'Out-and-back: drag the route or any dot and the return leg follows. Tap a dot to remove it.':'Tap to extend the route. Drag the route or any dot to reshape it; tap a dot to remove it.';
 }
 function paceSec(){return (parseInt($('#pMin').value,10)||0)*60+(parseInt($('#pSec').value,10)||0);}
 function setPace(sec){sec=Math.max(60,Math.round(sec));$('#pMin').value=Math.floor(sec/60);$('#pSec').value=String(sec%60).padStart(2,'0');}
@@ -1159,7 +1173,10 @@ async function aiBuild(more){
 }
 function aiUse(id){
  const c=AI.cands.find(x=>x.id===id);if(!c)return;
- snapHist();const idx=shapeIdx(c.coords);S.wps=idx.map(i=>c.coords[i]);S.legs=splitIntoLegs(c.coords,c.steps,idx,{snapped:true,engine:'valhalla',vc:c.vc});
+ snapHist();const tp={snapped:true,engine:'valhalla',vc:c.vc},L=c.coords.length;
+ let ob=L>=3&&L%2===1;if(ob)for(let i=0;i<(L>>1);i++)if(!same2(c.coords[i],c.coords[L-1-i])){ob=false;break;}
+ if(ob){const half=c.coords.slice(0,(L+1)/2),hs=legSlice({coords:c.coords,steps:c.steps},0,cumDist(half).at(-1)).steps,idx=shapeIdx(half),R=mirrorOB(idx.map(i=>half[i]),splitIntoLegs(half,hs,idx,tp));S.wps=R.wps;S.legs=R.legs;}
+ else{const idx=shapeIdx(c.coords);S.wps=idx.map(i=>c.coords[i]);S.legs=splitIntoLegs(c.coords,c.steps,idx,tp);}
  S.name=c.title||('AI route '+c.id);$('#name').value=S.name;
  AI.layer.clearLayers();AI.cands=[];AI.sel=null;$('#aiMore').hidden=true;$('#aiClear').hidden=true;
  commit();aiRender();map.fitBounds(line.getBounds(),{padding:[30,30]});toast('Route added. Drag the route or its dots to fine-tune it.');
