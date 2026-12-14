@@ -407,7 +407,16 @@ let busyEdit=false;
    stretch is only replaced when the new way is clearly shorter. */
 const LAM=0.85,WIN=2000;
 function connVC(t){const c=(t&&t.vc&&t.vc.costing)||(S.pmode==='pace'?'pedestrian':'bicycle');const o={shortest:true};if(c==='bicycle')o.bicycle_type='Hybrid';return {costing:c,costing_options:{[c]:o}};}
-const vLoc=p=>({lat:+p[0].toFixed(6),lon:+p[1].toFixed(6)});
+const vLoc=p=>Array.isArray(p)?{lat:+p[0].toFixed(6),lon:+p[1].toFixed(6)}:{...vLoc(p.c),heading:Math.round(p.h),heading_tolerance:45};
+/* which way the street(s) run at p: up to two axes (a corner has two), as four travel directions */
+async function streetDirs(p,vc){
+ const r=await fetchT(VAL+'/locate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locations:[vLoc(p)],costing:vc.costing,verbose:true})},15000);
+ const j=await r.json();if(!r.ok)throw new Error('locate '+r.status);
+ const es=((j[0]||{}).edges||[]).filter(e=>e.heading!=null),d0=Math.min(...es.map(e=>e.distance??0)),axes=[];
+ es.filter(e=>(e.distance??0)<=d0+2).forEach(e=>{const h=e.heading%180;if(axes.length<2&&!axes.some(a=>{const d=Math.abs(a-h)%180;return Math.min(d,180-d)<25;}))axes.push(h);});
+ if(!axes.length)throw new Error('no street at point');
+ return axes.flatMap(a=>[a,a+180]);
+}
 async function vMatrix(src,tgt,vc){
  const r=await fetchT(VAL+'/sources_to_targets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sources:src.map(vLoc),targets:tgt.map(vLoc),...vc,units:'kilometers'})},20000);
  const j=await r.json();if(!r.ok)throw new Error(j.error||('matrix '+r.status));
@@ -448,15 +457,25 @@ const isFree=l=>l&&l.engine==='free';
 async function spliceAt(before,after,p){
  const vc=connVC(before||after);
  const cb=before?cands(before,'before'):[],ca=after?cands(after,'after'):[];
- let A=null,B=null;
+ let A=null,B=null,P=p;
+ const pickA=col=>{let best=Infinity,a=null;cb.forEach((x,i)=>{const v=LAM*x.s+col[i];if(v<best-0.5){best=v;a=x;}});return [a,best];};
+ const pickB=row=>{let best=Infinity,b=null;ca.forEach((x,i)=>{const v=row[i]-LAM*x.s;if(v<best-0.5){best=v;b=x;}});return [b,best];};
  try{
-  const [mb,ma]=await Promise.all([cb.length?vMatrix(cb.map(x=>x.c),[p],vc):null,ca.length?vMatrix([p],ca.map(x=>x.c),vc):null]);
-  if(mb){let best=Infinity;cb.forEach((x,i)=>{const v=LAM*x.s+mb[i][0];if(v<best-0.5){best=v;A=x;}});}
-  if(ma){let best=Infinity;ca.forEach((x,i)=>{const v=ma[0][i]-LAM*x.s;if(v<best-0.5){best=v;B=x;}});}
- }catch(e){console.warn('distance matrix failed; rejoining at the neighbouring points',e);}
+  if(cb.length&&ca.length){
+   /* a dragged point in the middle of the route is passed through, never a dead-end spur: try each travel direction there */
+   const hs=await streetDirs(p,vc),ps=hs.map(h=>({c:p,h}));
+   const [mb,ma]=await Promise.all([vMatrix(cb.map(x=>x.c),ps,vc),vMatrix(ps,ca.map(x=>x.c),vc)]);
+   let best=Infinity;
+   hs.forEach((h,k)=>{const [a,va]=pickA(mb.map(r=>r[k])),[b,vb]=pickB(ma[k]);if(a&&b&&va+vb<best){best=va+vb;A=a;B=b;P=ps[k];}});
+  }else{
+   const [mb,ma]=await Promise.all([cb.length?vMatrix(cb.map(x=>x.c),[p],vc):null,ca.length?vMatrix([p],ca.map(x=>x.c),vc):null]);
+   if(mb)A=pickA(mb.map(r=>r[0]))[0];
+   if(ma)B=pickB(ma[0])[0];
+  }
+ }catch(e){console.warn('distance matrix failed; rejoining at the neighbouring points',e);A=B=null;P=p;}
  if(before&&!A)A={c:before.coords[0],s:0};
  if(after&&!B)B={c:after.coords.at(-1),s:cumDist(after.coords).at(-1)};
- const legs=await vLegs([...(A?[A.c]:[]),p,...(B?[B.c]:[])],vc);
+ let legs;try{legs=await vLegs([...(A?[A.c]:[]),P,...(B?[B.c]:[])],vc);}catch(e){if(P===p)throw e;legs=await vLegs([...(A?[A.c]:[]),p,...(B?[B.c]:[])],vc);}
  const inL=A?legs[0]:null,outL=B?legs[A?1:0]:null,snap=inL?inL.coords.at(-1):outL.coords[0];
  const L1=before?joinPieces([legSlice(before,0,A.s),inL],before):null;
  const L2=after?joinPieces([outL,legSlice(after,B.s,Infinity)],after):null;
